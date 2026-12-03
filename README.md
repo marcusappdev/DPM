@@ -20,6 +20,7 @@ It replaces the weekly "Master Register - Overspending Agencies" spreadsheet: of
 | `index.html` | The app: dashboard, batches, batch entry and checks, register, agencies & codes, settings |
 | `shared/dpm-config.js` | Tenant, site and list prefix. The **only** file to change when moving tenants |
 | `shared/dpm-core.js` | Sign-in, Graph calls, document upload, date helpers (same patterns as the MJE Hubs) |
+| `shared/dpm-trial.js` | Trial runs (Admin): the review tested against packs DPM's checkers have already checked |
 | `shared/dpm.css` | Look and feel |
 | `shared/dpm-crest.png`, `dpm-icon*.png` | PNG national crest - logo and tab icon |
 | `aws/dpm-reader.yaml` | CloudFormation template for the "Read automatically" service (Claude on Amazon Bedrock, Australia) |
@@ -82,6 +83,23 @@ Each point is marked **Query**, **Check** or **Note** and names the documents an
 - adds its *Query* points to the rejection reasons.
 
 It's advice for the Checker only: nothing is accepted or rejected automatically. The notes made while reading the scan (`ReadNotes`) and what was read from each page (`ReadData`) are also kept on the batch, so a review can be run later.
+
+## Trial runs (Admin)
+
+**Trial runs** tests the review against DPM's own checkers before it is put in front of them. It uses personnel-action packs (hires, terminations, transfers and similar) that have already been checked by hand. Each pack is one PDF, with the checker's typed Feedback Sheet scanned in it.
+
+For each pack the Hub:
+
+1. opens the PDF in the browser and skips blank pages (the backs of duplex scans);
+2. reads every page, turning sideways and upside-down pages first;
+3. **sets the Feedback Sheet aside**, along with the handwritten Team Leader feedback on the pink PSPO slip, so the review never sees the checker's answer;
+4. reviews the rest of the pack with the personnel-action review instructions;
+5. reads the Feedback Sheet on its own with the stronger model;
+6. compares the two: each of the checker's points is **Caught**, **Partly** or **Missed**, and each extra Hub point is **Useful**, **Noise** or **Unsure**.
+
+One row per pack goes to `DPM_TrialRuns` (setup kit v1.5). **Summarise the lessons** groups what was missed and what was noise across all the packs into the changes worth making. Results can be exported to CSV.
+
+The page counts the tokens AWS reports and shows an **estimated** cost at list prices. A run stops by itself at the limit you set, and **Stop after this pack** ends it early. Packs already run are skipped unless you tick *Run packs already done again*, so a stopped run can be picked up later. Nothing is added to the batches or the register.
 
 ## Connecting to SharePoint
 
