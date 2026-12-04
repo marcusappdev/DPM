@@ -24,7 +24,7 @@ const TRIAL_PRICE = { haiku:{ in:1, out:5 }, sonnet:{ in:3, out:15 } };
 const trialCost = m => m ? (m.haiku.in * TRIAL_PRICE.haiku.in + m.haiku.out * TRIAL_PRICE.haiku.out + m.sonnet.in * TRIAL_PRICE.sonnet.in + m.sonnet.out * TRIAL_PRICE.sonnet.out) / 1e6 : 0;
 const usd = v => "US$" + num(v).toFixed(num(v) < 1 ? 3 : 2);
 
-const TRIAL = { files:[], running:false, stop:false, runs:null, loadErr:"", prog:null, skipBlank:true, rerun:false, limit:10, spent:0, open:null, lessons:null, lessonsBusy:false };
+const TRIAL = { files:[], running:false, stop:false, runs:null, loadErr:"", prog:null, skipBlank:true, needSheet:true, rerun:false, limit:10, spent:0, open:null, lessons:null, lessonsBusy:false };
 try { TRIAL.lessons = JSON.parse(localStorage.getItem("dpmTrialLessons") || "null"); } catch {}
 
 /* ---------------- reading a personnel-action page ---------------- */
@@ -50,8 +50,8 @@ function paSchema(){
       delegatedInstructions:sS("PSPO slip: the Delegated Instructions, as written"),
       criticalObservations:sS("PSPO slip: the Critical Observations, as written"),
       approvalConditions:sS("conditions in a letter or minute, e.g. budget checks, 'subject to ...'"),
-      officers:{ type:"array", description:"every officer row on the page",
-        items: obj({ fileNo:sS("employee / file number - keep leading zeros"), name:sS("as written"), designation:sS(), action:sS(), effectiveDate:sS(), reason:sS(),
+      officers:{ type:"array", description:"every officer the page is about: each row of a table AND each officer named in the text of a letter, minute or slip as subject of an action",
+        items: obj({ fileNo:sS("the officer's employee / file number only - digits, keep leading zeros. NEVER a position number, NID / identity card number, student, certificate or reference number"), name:sS("as written"), designation:sS(), action:sS(), effectiveDate:sS(), reason:sS(),
           status:sS("status or remark on the row, e.g. Applicant Decline, DO NOT HIRE, OK for PPE 15/2026") }) },
       formsCount:sN("number of forms the page says are attached, e.g. on a Batch Control Form"),
       handwrittenNotes:{ type:"array", items:{ type:"string" }, description:"handwritten instructions or remarks, other than signatures, dates and received stamps" } }),
@@ -75,6 +75,7 @@ Kinds of page:
 - anything else -> Other Supporting Document
 For every page except a Feedback Sheet or a blank page, fill "doc" with what is on the page.
 Effective pay: look everywhere on the page, including handwritten notes and stamps (e.g. 'EP 17/2026', 'OK for PPE 15/2026').
+Officers: include every officer the page is about - in tables AND named in the text (e.g. 'Mr X is to be promoted to ...'). Never list signatories, committee members, referees, course or subject names as officers.
 Officer tables: one entry in "officers" for EVERY row, copying status words such as 'Applicant Decline' or 'DO NOT HIRE' into status.
 Copy names letter by letter as written; don't correct spelling. Employee / file numbers keep leading zeros.
 Dates on these documents are written day / month / year (PNG). Return them as YYYY-MM-DD.
@@ -105,7 +106,21 @@ Dates are written day / month / year (PNG): return YYYY-MM-DD. Copy names as wri
    so a given name and surname swapped is still one person). Then file numbers, counts, action types,
    effective pay and dates are compared. The review gets these as facts, so it doesn't recount. */
 const DECLINED = /declin|do\s*not\s*hire|withdr[ae]w|not\s+to\s+be|reject|cancel|not\s+approved|not\s+eligible/i;
-const digitsOf = v => String(v ?? "").replace(/\D/g, "");
+// a file number is digits only (spaces or dashes allowed); anything with letters is a position, ID or reference number
+const digitsOf = v => /^[\d\s\-\/]+$/.test(String(v ?? "").trim()) ? String(v).replace(/\D/g, "") : "";
+function editDist(a, b){
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let prev = Array.from({ length:b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++){ const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[b.length];
+}
+// names match with words in any order and a letter or two misread (APIANA PETER = PETER APANA)
+function nameNear(a, b){
+  const x = nameWords(a), y = nameWords(b); if (!x.length || !y.length) return false;
+  const used = new Set(); let hits = 0;
+  x.forEach(w => { const j = y.findIndex((v, k) => !used.has(k) && (v === w || (w.length >= 4 && v.length >= 4 && editDist(w, v) <= (Math.min(w.length, v.length) >= 7 ? 2 : 1)))); if (j >= 0){ used.add(j); hits++; } });
+  return hits >= Math.min(2, x.length, y.length);
+}
 const fileSame = (a, b) => { const x = digitsOf(a).replace(/^0+/, ""), y = digitsOf(b).replace(/^0+/, ""); return !!x && x === y; };
 function actionKind(v){
   const s = String(v || "").toLowerCase();
@@ -128,7 +143,7 @@ function paCrossChecks(pages){
   const up = rows.map((_, i) => i), root = i => up[i] === i ? i : (up[i] = root(up[i]));
   for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++){
     const a = rows[i], b = rows[j];
-    if (fileSame(a.fileNo, b.fileNo) || (a.name && b.name && nameMatch(a.name, b.name))) up[root(i)] = root(j);
+    if (fileSame(a.fileNo, b.fileNo) || (a.name && b.name && nameNear(a.name, b.name))) up[root(i)] = root(j);
   }
   const groups = new Map(); rows.forEach((r, i) => { const k = root(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
   const people = [...groups.values()].map(g => ({ rows:g, name:g.map(r => r.name).filter(Boolean).sort((a, b) => b.length - a.length)[0] || `file ${g[0].fileNo}`,
@@ -156,6 +171,9 @@ function paCrossChecks(pages){
   });
   issues.names = nameLines.length;
   if (nameLines.length){ L.push(`NAMES SPELLED DIFFERENTLY for the same file number (${nameLines.length}):`); nameLines.slice(0, 10).forEach(x => L.push(`- ${x}`)); }
+
+  // no authorising document at all
+  if (!pages.some(p => ["PSPO Assessment Slip","Action Minute","Secretary's Letter"].includes(p.type))){ issues.noAuth = 1; L.push("NO AUTHORISING DOCUMENT: no PSPO slip, action minute or Secretary's letter was found in the pack."); }
 
   // pack integrity: officers named only on supporting papers, not on any authorising document
   // "supporting papers" = forms and other papers; letters, minutes, the PSPO slip and officer lists or trackers name who the action is for
@@ -234,7 +252,8 @@ function paReviewSchema(){
 const PA_REVIEW_INSTRUCTIONS = `You are an experienced officer of the Public Service Payroll Office (PSPO) at the PNG Department of Personnel Management, checking one pack of personnel actions (new hires, terminations, transfers, higher duties, allowances, contract renewals, recategorisations, promotions and similar) BEFORE it is actioned in the Ascender payroll system.
 Below are the Hub's own cross-checks (worked out from all the pages - treat them as facts and don't recount), then what was read from each scanned page.
 Summary: always start with the action, the officers to action and the effective pay, exactly as the field says.
-Findings - at most 8, only what matters for keying the action correctly. Look across ALL the documents together:
+Findings - at most 8, only what matters for keying the action correctly, ordered: first what BLOCKS keying (severity Query - use Query only for these), then what the checker should look at (Check), then background (Note). Look across ALL the documents together:
+- NO AUTHORISING DOCUMENT in the cross-checks: the first finding
 - PACK INTEGRITY from the cross-checks (officers only on supporting papers, papers years apart): lead with it - say the pack may hold misfiled papers and that only the authorising documents should be relied on
 - a file number or name that differs for the same officer (from the cross-checks): a Query - say which documents agree with each other. Pages with a difference have been read twice, more closely; if one reading looks like a slip (a digit added or dropped) say so
 - an offline payment form (FC029) in the pack: a double-payment risk - which periods does it pay, and would back pay keyed in Ascender pay them again
@@ -245,10 +264,13 @@ Findings - at most 8, only what matters for keying the action correctly. Look ac
 - an earlier separation, termination or the same request already in the pack for an officer: a possible duplicate or an action already done
 - allowances or conditions starting in a different pay than the main action, and conditions in the Secretary's letter or minute (budget, 'subject to')
 - forms missing for an officer, or not signed by the agency head or delegate
+- conditions attached to an officer's action that change what is keyed: forgoing substantive allowances, allowances paid at the acting level through HDA, 'without allowances', LWOP to reverse, sub-occupants to be moved or repositioned (each is its own keying action)
+- standing instructions in a minute, slip or note: 'next available pay', 'agency to monitor threshold', limits on the agency's own Ascender / A-Pay access (e.g. only for unattached officers), routing of papers - a Note each
+- officers named in the letters, minute or PSPO slip: every one of them is to be actioned unless the papers say otherwise - make sure the officers to action includes them all
 - pages that belong to another officer or pack: a Note
 - the Critical Observations and Delegated Instructions on the PSPO slip that point to a problem in the documents
 Confirm - at most 6 short items the checker must confirm OUTSIDE the pack before keying, e.g. the position is vacant and funded; the officer isn't already on (or already off) the payroll; leave bookings (SUSWP, LWOP) to reverse; that an offline payment has been arranged; the reason, if the pack is past the deadline on the PSPO slip. Only items that apply to this pack.
-Rules: be specific - name officers, documents and pages. Judge dates against each other, not against today: packs can be months old. Leave out anything you work through and find is fine, and don't repeat a point. How the pages were scanned is not a point. Never invent a value that isn't below. Each finding under 50 words.`;
+Rules: be specific - name officers, documents and pages. A file number that differs by one or two digits on a single page is often a misreading - a Check, not a Query, unless the authorising documents themselves disagree. Judge dates against each other, not against today: packs can be months old. Leave out anything you work through and find is fine, and don't repeat a point. How the pages were scanned is not a point. Never invent a value that isn't below. Each finding under 50 words.`;
 
 function paReviewText(name, pages, cross){
   const P = [`PACK: ${name} (${pages.length} page(s) read; page numbers are the pages of the scanned PDF)`, "", "THE HUB'S OWN CROSS-CHECKS (facts, worked out from every page)", ...cross.lines, "", "WHAT WAS READ FROM EACH SCANNED PAGE (JSON per page)"];
@@ -258,13 +280,14 @@ function paReviewText(name, pages, cross){
 }
 
 /* ---------------- comparing the review with the Feedback Sheet ---------------- */
+const NOT_COUNTED = ["Outcome","Completed","About the sheet"];     // checker's points the review couldn't find in the pack
 function cmpSchema(){
   return { type:"object", required:["checkerPoints","hubExtras"], properties:{
     summary:{ type:"string", description:"one sentence: how the Hub's review compares with the checker's feedback" },
     checkerPoints:{ type:"array", maxItems:20, description:"the checker's points - see the instructions for what counts",
       items:{ type:"object", required:["point","kind","hub"], properties:{
         point:{ type:"string", description:"the checker's point in a short sentence" },
-        kind:{ type:"string", enum:["Issue","Note","Recommendation","Action","Outcome"], description:"Outcome = something the checker could only know from outside the pack or after processing (a delay reason, a confirmation made in Ascender or the establishment); everything else is found in the documents" },
+        kind:{ type:"string", enum:["Issue","Note","Recommendation","Action","Outcome","Completed","About the sheet"], description:"Completed = the action was simply done as requested, or 'no issues' (e.g. 'executed on Ascender as per approved'); About the sheet = about the Feedback Sheet itself (its own dates, typos, stamps, missing entries on the sheet); Outcome = known only from outside the pack or after processing (a delay reason, a confirmation made in Ascender or the establishment); the rest are found in the pack's documents" },
         hub:{ type:"string", enum:["Caught","Partly","Missed"], description:"Caught = a Hub finding, Confirm item or the summary covers the same concern; Partly = close but misses what matters; Missed = nothing covers it" },
         hubPoint:{ type:["integer","null"], description:"the number of the matching Hub item" },
         lesson:{ type:"string", description:"for Partly or Missed: what the Hub would have needed" } } } },
@@ -283,7 +306,7 @@ function cmpSchema(){
 }
 const CMP_INSTRUCTIONS = `You are testing the DPM Document Management Hub. For one pack of personnel actions, below are (1) the checker's own Feedback Sheet, written by a DPM officer after checking the pack by hand, and (2) the Hub's review of the same pack, made WITHOUT seeing the Feedback Sheet: its summary, its numbered findings and its Confirm items.
 In normal use the Hub reviews a pack BEFORE the checker - so never suggest the Hub should compare itself with a Feedback Sheet, or check whether its points were already resolved by the checker.
-The checker's points: every Issue, Note and Recommendation, and every action that was NOT done as requested (not actioned, returned, rejected, part only, delayed, duplicate). A plain completed action ('actioned', 'processed', 'ready for next pay', 'effective pay 17/2026') is NOT a point - leave it out. Mark a point Outcome when it could only be known from outside the pack or after processing.
+The checker's points: every Issue, Note and Recommendation, and every action that was NOT done as requested (not actioned, returned, rejected, part only, delayed, duplicate). A plain completed action or 'no issues' ('actioned', 'executed on Ascender as per approved', 'ready for next pay') is NOT a point - leave it out, or mark it Completed. Mark a point About the sheet when it is about the Feedback Sheet itself (a typo or stamp date on the sheet, an entry missing from the sheet), and Outcome when it could only be known from outside the pack or after processing.
 For each point: Caught, Partly or Missed. Different words for the same concern count as Caught; a Confirm item that asks the checker to confirm the same thing counts as Caught.
 Then judge every Hub finding that matches no checker point - strictly: Useful only if it is a real problem in the documents that changes what is keyed or needs the agency. A checker usually writes down only what went wrong, so a Useful extra is possible - but most extras should be Minor unless they meet that test.
 Compare the main facts, then give up to 3 lessons. Be brief; use only what is below.`;
@@ -346,7 +369,7 @@ async function trialPack(file){
     run.BlankPages = pages.length - todo.length;
     // 1. read every page, three at a time
     let done = 0;
-    await pool(todo, 3, async p => {
+    const readOne = async p => {
       try {
         if (!p.rot){ const t = await patient(() => pageTurn(p)); if (t) p.rot = t; }
         let f = await patient(() => callReader(p, false, paHow()));
@@ -355,7 +378,19 @@ async function trialPack(file){
         p.read = f; p.type = PA_TYPES.includes(f.documentType) ? f.documentType : "Other Supporting Document";
       } catch(e){ p.err = e.message; p.type = "Not read"; }
       prog(`reading pages… ${++done} of ${todo.length}${run.BlankPages ? ` (${run.BlankPages} blank skipped)` : ""} · ${usd(trialCost(meter))} so far`);
-    });
+    };
+    // the checker's Feedback Sheet is scanned on top (sometimes at the back): look there first, and skip a pack without one
+    const first = [...new Set([...todo.slice(0, 3), ...todo.slice(-2)])];
+    if (TRIAL.needSheet){
+      await pool(first, 3, readOne);
+      if (!first.some(p => p.type === "Feedback Sheet")){
+        run.PageTypes = pages.map(p => `p${p.n} ${p.blank ? "blank" : p.read ? p.type : "not read (skipped)"}`).join("\n");
+        run.RunStatus = "No Feedback Sheet found";
+        run.ErrorText = `Skipped: none of the first and last pages (${pgList(first.map(p => p.n))}) is a Feedback Sheet, so the rest wasn't read.`;
+        return run;
+      }
+    }
+    await pool(todo.filter(p => !p.read && !p.err), 3, readOne);
     const failed = todo.filter(p => p.err);
     if (failed.length === todo.length) throw new Error(`no page could be read: ${failed[0]?.err || ""}`);
     run.PageTypes = pages.map(p => `p${p.n} ${p.blank ? "blank" : p.type}${p.err ? ` (not read: ${p.err})` : ""}`).join("\n");
@@ -399,7 +434,7 @@ async function trialPack(file){
     const nF = review.findings.length;
     c.hubExtras = (c.hubExtras || []).filter(x => num(x.hubPoint) >= 1 && num(x.hubPoint) <= nF);
     run.Comparison = JSON.stringify(c);
-    const pts = (c.checkerPoints || []).filter(x => x.kind !== "Outcome"), ex = c.hubExtras;
+    const pts = (c.checkerPoints || []).filter(x => !NOT_COUNTED.includes(x.kind)), ex = c.hubExtras;
     Object.assign(run, { CheckerPoints:pts.length, Caught:pts.filter(x => x.hub === "Caught").length, Partly:pts.filter(x => x.hub === "Partly").length, Missed:pts.filter(x => x.hub === "Missed").length,
       ExtraUseful:ex.filter(x => x.verdict === "Useful").length, ExtraNoise:ex.filter(x => x.verdict === "Noise").length });
     run.RunStatus = "Done";
@@ -447,9 +482,9 @@ async function trialLessons(){
   const P = [];
   done.forEach(r => { const c = parse(r.Comparison) || {}, rv = parse(r.ReviewFindings) || { findings:[] };
     P.push(`PACK ${r.Title} - ${r.ActionType || ""} - ${r.Agency || ""}`);
-    (c.checkerPoints || []).filter(x => x.hub !== "Caught" && x.kind !== "Outcome").forEach(x => P.push(`- ${x.hub}: ${x.point}${x.lesson ? ` -> lesson: ${x.lesson}` : ""}`));
+    (c.checkerPoints || []).filter(x => x.hub !== "Caught" && !NOT_COUNTED.includes(x.kind)).forEach(x => P.push(`- ${x.hub}: ${x.point}${x.lesson ? ` -> lesson: ${x.lesson}` : ""}`));
     (c.hubExtras || []).filter(x => x.verdict === "Noise" || x.verdict === "Minor").forEach(x => P.push(`- Hub ${x.verdict.toLowerCase()}: ${rv.findings[x.hubPoint - 1]?.point || ""}${x.why ? ` (${x.why})` : ""}`));
-    Object.entries(c.judged || {}).forEach(([n, v]) => P.push(`- Judged ${v.toUpperCase()} by a DPM reviewer: ${rv.findings[n - 1]?.point || ""}`));
+    Object.entries(c.judged || {}).forEach(([n, v]) => P.push(`- Judged by a DPM reviewer as ${v === "Real" ? "REAL" : v === "Misread" ? "NOT REAL - a misreading of the page" : "NOT REAL - not a problem"}: ${rv.findings[n - 1]?.point || ""}`));
     (c.lessons || []).forEach(l => P.push(`- Suggested: ${l}`)); P.push(""); });
   TRIAL.lessonsBusy = true; render();
   try {
@@ -483,8 +518,8 @@ function viewTrial(){
   const runs = [...TRIAL.runs].sort((a, b) => String(b.RunOn || "").localeCompare(String(a.RunOn || ""))), done = runs.filter(r => r.RunStatus === "Done");
   const t = k => done.reduce((a, r) => a + num(r[k]), 0);
   const cmps = done.map(r => parse(r.Comparison) || {}), minor = cmps.reduce((a, c) => a + (c.hubExtras || []).filter(x => x.verdict === "Minor").length, 0);
-  const outcomes = cmps.reduce((a, c) => a + (c.checkerPoints || []).filter(x => x.kind === "Outcome").length, 0);
-  const judged = cmps.flatMap(c => Object.values(c.judged || {})), real = judged.filter(v => v === "Real").length;
+  const outcomes = cmps.reduce((a, c) => a + (c.checkerPoints || []).filter(x => NOT_COUNTED.includes(x.kind)).length, 0);
+  const judged = cmps.flatMap(c => Object.values(c.judged || {})), real = judged.filter(v => v === "Real").length, misread = judged.filter(v => v === "Misread").length;
   const pts = t("CheckerPoints"), rate = pts ? Math.round((t("Caught") + t("Partly") / 2) / pts * 100) : null;
   const cost = runs.reduce((a, r) => a + num(r.CostUsd), 0), pages = runs.reduce((a, r) => a + num(r.Pages), 0), blanks = runs.reduce((a, r) => a + num(r.BlankPages), 0);
   const chosen = TRIAL.files, newOnes = chosen.filter(f => TRIAL.rerun || !trialDone(f)), mb = newOnes.reduce((a, f) => a + f.size, 0) / 1e6;
@@ -501,6 +536,7 @@ function viewTrial(){
       </div>
       <div class="revbar">
         <label><input type="checkbox" id="trBlank" ${TRIAL.skipBlank ? "checked" : ""}> Skip blank pages</label>
+        <label title="Reads the first and last pages first; a pack without a Feedback Sheet can't be compared, so the rest isn't read"><input type="checkbox" id="trSheet" ${TRIAL.needSheet ? "checked" : ""}> Skip packs with no Feedback Sheet</label>
         <label><input type="checkbox" id="trRerun" ${TRIAL.rerun ? "checked" : ""}> Run packs already done again</label>
         <label>Stop when the estimated cost reaches US$ <input type="number" id="trLimit" min="1" step="1" value="${TRIAL.limit}" style="width:70px"></label>
       </div>
@@ -513,8 +549,8 @@ function viewTrial(){
     </div>
     <div class="grid kpis dash" style="margin-top:14px">
       <div class="card kpi k-b"><div class="l">Packs compared</div><div class="v">${done.length}</div><div class="s">${runs.length - done.length} other (no sheet found or error)</div></div>
-      <div class="card kpi k-a"><div class="l">Checker's points caught</div><div class="v">${rate == null ? "-" : rate + "%"}</div><div class="s">${t("Caught")} caught · ${t("Partly")} partly · ${t("Missed")} missed of ${pts}${outcomes ? ` · ${outcomes} outcome note(s) not counted` : ""}</div></div>
-      <div class="card kpi k-h"><div class="l">Extra points from the Hub</div><div class="v">${t("ExtraUseful") + minor + t("ExtraNoise")}</div><div class="s">${t("ExtraUseful")} useful · ${minor} minor · ${t("ExtraNoise")} noise${judged.length ? `<br>You judged ${judged.length}: <b>${real} real</b> · ${judged.length - real} not real` : ""}</div></div>
+      <div class="card kpi k-a"><div class="l">Checker's points caught</div><div class="v">${rate == null ? "-" : rate + "%"}</div><div class="s">${t("Caught")} caught · ${t("Partly")} partly · ${t("Missed")} missed of ${pts}${outcomes ? ` · ${outcomes} not counted (done as asked, about the sheet itself, or only knowable outside the pack)` : ""}</div></div>
+      <div class="card kpi k-h"><div class="l">Extra points from the Hub</div><div class="v">${t("ExtraUseful") + minor + t("ExtraNoise")}</div><div class="s">${t("ExtraUseful")} useful · ${minor} minor · ${t("ExtraNoise")} noise${judged.length ? `<br>You judged ${judged.length}: <b>${real} real</b> · ${misread} misread · ${judged.length - real - misread} not a problem` : ""}</div></div>
       <div class="card kpi k-s"><div class="l">Estimated cost</div><div class="v sm">${usd(cost)}</div><div class="s">${runs.length ? usd(cost / runs.length) + " a pack · " : ""}${pages} pages, ${blanks} blank skipped</div></div>
     </div>
     <div class="card" style="margin-top:14px"><h3>Lessons</h3>
@@ -539,12 +575,12 @@ function trialDetail(r){
     ${r.ErrorText ? `<div class="banner err">${esc(r.ErrorText)}</div>` : ""}
     ${c.summary ? `<p><b>${esc(c.summary)}</b></p>` : ""}
     <div class="grid two">
-      <div><h3>The checker's points</h3><ul class="chk">${(c.checkerPoints || []).map(x => `<li class="${x.kind === "Outcome" ? "w" : cls[x.hub] || "w"}"><span class="tag">${x.kind === "Outcome" ? "Outcome · not counted" : esc(x.hub)}</span><span>${esc(x.point)}${x.hubPoint ? ` <span class="note">(Hub item ${x.hubPoint})</span>` : ""}${x.lesson ? `<div class="docref">Lesson: ${esc(x.lesson)}</div>` : ""}</span></li>`).join("") || `<li><span class="note">${r.RunStatus === "Done" ? "The Feedback Sheet raises nothing beyond the actions done." : "Not compared."}</span></li>`}</ul>
+      <div><h3>The checker's points</h3><ul class="chk">${(c.checkerPoints || []).map(x => `<li class="${NOT_COUNTED.includes(x.kind) ? "w" : cls[x.hub] || "w"}"><span class="tag">${NOT_COUNTED.includes(x.kind) ? `${esc(x.kind)} · not counted` : esc(x.hub)}</span><span>${esc(x.point)}${x.hubPoint ? ` <span class="note">(Hub item ${x.hubPoint})</span>` : ""}${x.lesson ? `<div class="docref">Lesson: ${esc(x.lesson)}</div>` : ""}</span></li>`).join("") || `<li><span class="note">${r.RunStatus === "Done" ? "The Feedback Sheet raises nothing beyond the actions done." : "Not compared."}</span></li>`}</ul>
         ${(fb.issues || []).length || (fb.notes || []).length ? `<p class="note" style="margin-top:8px">Feedback Sheet${r.FeedbackPages ? ` (page ${esc(r.FeedbackPages)})` : ""} - issues: ${esc((fb.issues || []).join("; ") || "none")} · notes: ${esc((fb.notes || []).join("; ") || "none")}</p>` : ""}</div>
       <div><h3>The Hub's review</h3>${rv.summary ? `<p class="note">${esc(rv.summary)}</p>` : ""}
         <ul class="chk">${rv.findings.map((f, i) => { const n = i + 1, ex = (c.hubExtras || []).find(x => x.hubPoint === n), hit = (c.checkerPoints || []).some(x => x.hubPoint === n && x.hub !== "Missed"), j = jd[n];
           return `<li class="${ex ? cls[ex.verdict] : hit ? "n" : "w"}"><span class="tag">${n} · ${ex ? esc(ex.verdict) : hit ? "matched" : esc(f.severity)}</span><span>${esc(f.point)}${f.documents ? `<div class="docref">${esc(f.documents)}</div>` : ""}${ex?.why ? `<div class="docref">${esc(ex.why)}</div>` : ""}
-            <div style="margin-top:4px"><span class="note">Your view:</span> <button class="btn sm ${j === "Real" ? "primary" : ""}" data-judge="${key}|${n}|Real">Real</button> <button class="btn sm ${j === "Not real" ? "primary" : ""}" data-judge="${key}|${n}|Not real">Not real</button></div></span></li>`; }).join("") || `<li><span class="note">No findings.</span></li>`}</ul>
+            <div style="margin-top:4px"><span class="note">Your view:</span> <button class="btn sm ${j === "Real" ? "primary" : ""}" data-judge="${key}|${n}|Real" title="A genuine problem a checker should act on">Real</button> <button class="btn sm ${j === "Misread" ? "primary" : ""}" data-judge="${key}|${n}|Misread" title="Not real - the page was read wrongly">Not real: misread</button> <button class="btn sm ${j === "Not a problem" || j === "Not real" ? "primary" : ""}" data-judge="${key}|${n}|Not a problem" title="Not real - read correctly, but not a problem (or the wrong conclusion)">Not real: not a problem</button></div></span></li>`; }).join("") || `<li><span class="note">No findings.</span></li>`}</ul>
         ${(rv.confirm || []).length ? `<h3 style="margin-top:10px">Confirm before keying</h3><ul class="chk">${rv.confirm.map((x, i) => { const hit = (c.checkerPoints || []).some(p => p.hubPoint === nF + i + 1 && p.hub !== "Missed"); return `<li class="${hit ? "n" : ""}"><span class="tag">${hit ? "matched" : "confirm"}</span><span>${esc(x)}</span></li>`; }).join("")}</ul>` : ""}</div>
     </div>
     ${Object.keys(fx).length ? `<p class="note" style="margin-top:8px">Facts - agency: ${esc(fx.agency || "-")} · action: ${esc(fx.actionType || "-")} · effective pay: ${esc(fx.effectivePay || "-")} · officers: checker ${fx.officersChecker ?? "-"}, Hub ${fx.officersHub ?? "-"}${fx.note ? ` · ${esc(fx.note)}` : ""}</p>` : ""}
@@ -563,6 +599,7 @@ function bindTrial(){
   const pick = e => { TRIAL.files = [...e.target.files].filter(f => /\.pdf$/i.test(f.name)).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name)); render(); };
   $("#trFiles")?.addEventListener("change", pick); $("#trDir")?.addEventListener("change", pick);
   $("#trBlank")?.addEventListener("change", e => TRIAL.skipBlank = e.target.checked);
+  $("#trSheet")?.addEventListener("change", e => TRIAL.needSheet = e.target.checked);
   $("#trRerun")?.addEventListener("change", e => { TRIAL.rerun = e.target.checked; render(); });
   $("#trLimit")?.addEventListener("change", e => TRIAL.limit = Math.max(1, num(e.target.value) || 10));
   $("#trGo")?.addEventListener("click", trialStart);

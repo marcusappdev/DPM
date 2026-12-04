@@ -90,15 +90,15 @@ It's advice for the Checker only: nothing is accepted or rejected automatically.
 
 For each pack the Hub:
 
-1. opens the PDF in the browser and skips blank pages (the backs of duplex scans);
+1. opens the PDF in the browser and skips blank pages (the backs of duplex scans). It reads the first and last pages first, and if none of them is a Feedback Sheet it stops there (*Skip packs with no Feedback Sheet*), since a pack without one can't be compared;
 2. reads every page, turning sideways and upside-down pages first;
 3. **sets the Feedback Sheet aside**, along with the handwritten Team Leader feedback on the pink PSPO slip, so the review never sees the checker's answer;
 4. works out its own **cross-checks** across every page. Pages where a file number or name differs for the same officer are first read a second time with the stronger model (at most 6 a pack), because many differences are misreads. The cross-checks cover officers grouped by file number or name (given name and surname swapped still counts as one person), file numbers and name spellings that differ for the same officer, officers named only on supporting forms (possibly misfiled), papers dated years apart, officers stated against those listed and declined, every pay period mentioned anywhere, an offline payment form (FC029) in the pack, action types, effective pay, and effective dates more than three months apart;
 5. reviews the rest of the pack with those cross-checks as facts. The summary always opens with the action, the officers to action and the effective pay. There are at most 8 findings, plus a short **Confirm** list for things the checker must confirm outside the pack (position vacant and funded, leave bookings, offline payment);
 6. reads the Feedback Sheet on its own with the stronger model;
-7. compares the two. Each of the checker's points is **Caught**, **Partly** or **Missed**. Plain completed actions don't count, and *Outcome* notes the checker could only know from outside the pack (delay reasons, vacancy confirmed) are shown but left out of the catch rate. Each extra Hub finding is **Useful** (changes what is keyed in Ascender), **Minor**, **Noise** or **Unsure**.
+7. compares the two. Each of the checker's points is **Caught**, **Partly** or **Missed**. Points that are just the action done as asked, points about the Feedback Sheet itself (its own dates, stamps or typos), and *Outcome* notes the checker could only know from outside the pack (delay reasons, vacancy confirmed) are shown but left out of the catch rate. Each extra Hub finding is **Useful** (changes what is keyed in Ascender), **Minor**, **Noise** or **Unsure**.
 
-In each pack's details you can mark every Hub finding **Real** or **Not real**. Those judgements are saved with the pack, shown on the summary, and weigh most when the lessons are summarised.
+In each pack's details you can mark every Hub finding **Real**, **Not real: misread** (the page was read wrongly) or **Not real: not a problem**. Those judgements are saved with the pack, shown on the summary, and weigh most when the lessons are summarised.
 
 One row per pack goes to `DPM_TrialRuns` (setup kit v1.5). **Summarise the lessons** groups what was missed and what was noise across all the packs into the changes worth making. Results can be exported to CSV.
 
