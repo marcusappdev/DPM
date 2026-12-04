@@ -185,3 +185,4 @@ label.fld input[readonly]{background:var(--grey-bg)}
   .hb{grid-template-columns:100px 1fr 36px}
   input[type=search]{width:100%}
 }
+.btn.sm{padding:3px 10px;font-size:12px;min-height:0}
