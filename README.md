@@ -100,6 +100,8 @@ For each pack the Hub:
 
 In each pack's details you can mark every Hub finding **Real**, **Not real: misread** (the page was read wrongly) or **Not real: not a problem**. Those judgements are saved with the pack, shown on the summary, and weigh most when the lessons are summarised.
 
+The comparison sees only what the checker found and did (actions, issues, notes, recommendations), not the sheet's own dates, sign-offs, stamps or handwriting. **Re-score all** compares the saved reviews with the Feedback Sheets again under the current rules, without reading anything again, so every pack is scored the same way. Your Real / Not real marks are kept.
+
 One row per pack goes to `DPM_TrialRuns` (setup kit v1.5). **Summarise the lessons** groups what was missed and what was noise across all the packs into the changes worth making. Results can be exported to CSV.
 
 The page counts the tokens AWS reports and shows an **estimated** cost at list prices. A run stops by itself at the limit you set, and **Stop after this pack** ends it early. Packs already run are skipped unless you tick *Run packs already done again*, so a stopped run can be picked up later. Nothing is added to the batches or the register.
