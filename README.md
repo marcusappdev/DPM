@@ -20,7 +20,8 @@ It replaces the weekly "Master Register - Overspending Agencies" spreadsheet: of
 | `index.html` | The app: dashboard, batches, batch entry and checks, register, agencies & codes, settings |
 | `shared/dpm-config.js` | Tenant, site and list prefix. The **only** file to change when moving tenants |
 | `shared/dpm-core.js` | Sign-in, Graph calls, document upload, date helpers (same patterns as the MJE Hubs) |
-| `shared/dpm-trial.js` | Trial runs (Admin): the review tested against packs DPM's checkers have already checked |
+| `shared/dpm-trial.js` | Trial runs (Admin), and the personnel-action reading, cross-checks and review they tested |
+| `shared/dpm-personnel.js` | Personnel-action packs as batches: officer lines, checks, reading a scan, review and the Feedback Sheet |
 | `shared/dpm.css` | Look and feel |
 | `shared/dpm-crest.png`, `dpm-icon*.png` | PNG national crest - logo and tab icon |
 | `aws/dpm-reader.yaml` | CloudFormation template for the "Read automatically" service (Claude on Amazon Bedrock, Australia) |
@@ -83,6 +84,26 @@ Each point is marked **Query**, **Check** or **Note** and names the documents an
 - adds its *Query* points to the rejection reasons.
 
 It's advice for the Checker only: nothing is accepted or rejected automatically. The notes made while reading the scan (`ReadNotes`) and what was read from each page (`ReadData`) are also kept on the batch, so a review can be run later.
+
+## Personnel-action packs
+
+A batch of kind **Personnel action** is a pack of hires, terminations, transfers, higher duties, contracts or promotions to be keyed in Ascender (setup kit v1.6). Choose it in **Batch kind**, or on the first screen of a **Scanned batch**.
+
+- **The pack:** agency, PSPO Ref, division, type of transaction, effective pay, date received, the PSPO slip's deadline and the completion date.
+- **Officers:** one line per officer action, in `DPM_PersonnelActions`. Each line has file number, name, designation, action, effective date and pay, reason, status as written, *action taken by DPM* and remarks.
+- **Reading a scan:**
+  - blank backs are skipped;
+  - each page is read for its kind (PSPO slip, minute, letters, advices, lists);
+  - officers are matched across pages by file number or a near-match of the name;
+  - pages where a file number or name differs are read a second time, more closely;
+  - the Hub's cross-checks are kept with the batch.
+- **Checks:**
+  - agency, date received, officers and type of transaction are required;
+  - warnings for no or non-numeric file numbers, officers marked declined, the same officer twice, no effective pay, a missed deadline, and each cross-check finding.
+- **Review the batch:** uses the personnel-action review tested in the trial runs. Blockers come first, then a **Confirm before keying** list.
+- **Feedback Sheet:** the cover is DPM's white PSPO Feedback Sheet. It carries the division, agency, type of transaction and dates, the *Actions Taken* table from the officer lines, the *Issues* (errors and review points), the *Notes* (your notes, review notes and items to confirm), the Batch Ref barcode and QR code, and three sign-off blocks (Team Leader, Manager HRMIS, Director PSPO) to sign by hand.
+
+Personnel actions are not payments: they don't appear in the payment register or the dashboard's money totals.
 
 ## Trial runs (Admin)
 

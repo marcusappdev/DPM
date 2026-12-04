@@ -103,6 +103,9 @@ a.pgref{font-weight:650;text-decoration:underline dotted;cursor:pointer}
 .cv .ct th{background:#eee}.cv .ct td:first-child{width:18px;text-align:right}.cv .ct tr{break-inside:avoid}
 .cv .none{color:#444;font-style:italic;margin:2px 0}.cv .pre{white-space:pre-wrap}
 .cv .sign{display:flex;gap:30px;margin-top:22px}.cv .sign div{flex:1}.cv .sign span{display:inline-block;border-bottom:1px solid #000;width:45%;margin:0 6px;height:14px}.cv .sign span.d{width:18%}
+.cv.fb .fbl{margin:4px 0 0 18px;padding:0}.cv.fb .fbl li{margin:2px 0}.cv.fb .ct td .note{color:#444;font-size:8pt}
+.cv .fbsign{gap:20px;margin-top:26px}.cv .fbsign div{font-size:9pt}.cv .fbsign span{width:90%;display:block;margin:18px 0 2px}.cv .fbsign span.d{width:50%;display:inline-block;margin:10px 0 0 6px}
+.cv .fbsign .stamp{border:1px dashed #999;height:46px;width:90px;margin-top:8px;color:#999;font-size:7pt;text-align:center;line-height:46px}
 .cv .foot{margin-top:14px;font-size:8pt;color:#444;border-top:1px solid #999;padding-top:4px}
 @media print{
   @page{size:A4 landscape;margin:10mm}
@@ -193,7 +196,8 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
 
 <script src="shared/dpm-config.js?v=20261122c"></script>
 <script src="shared/dpm-core.js?v=20261125a"></script>
-<script src="shared/dpm-trial.js?v=20261204e"></script>
+<script src="shared/dpm-trial.js?v=20261205a"></script>
+<script src="shared/dpm-personnel.js?v=20261205a"></script>
 <script>
 /* =====================================================================
    DPM Document Management Hub  v1.0
@@ -206,7 +210,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
    ===================================================================== */
 const CONFIG = { ...DPM_TENANT, SCOPES:["Sites.ReadWrite.All","User.Read"],
   LISTS: dpmLists({ agencies:"Agencies", ttypes:"TransactionTypes", paycodes:"PayCodes", doctypes:"DocumentTypes",
-    users:"Users", settings:"Settings", numbers:"Numbers", batches:"Batches", lines:"PaymentLines", events:"BatchEvents", docs:"BatchDocuments", trials:"TrialRuns" }) };
+    users:"Users", settings:"Settings", numbers:"Numbers", batches:"Batches", lines:"PaymentLines", events:"BatchEvents", docs:"BatchDocuments", trials:"TrialRuns", pactions:"PersonnelActions" }) };
 const L = CONFIG.LISTS;
 const DEMO = String(CONFIG.CLIENT_ID).startsWith("<<");
 
@@ -216,7 +220,7 @@ const DOC_TYPES = ["Batch Control Form","DPM Validated Summary","Special Offline
   "DPM Minute","Endorsement Letter","Reference Form A","PE & Budget Dashboard","Employment Contract","Other Supporting Document"];
 // An agency batch comes with a Batch Control Form. An endorsement pack is DPM's own minute or Secretary's letter
 // endorsing claims, with the schedules - no Batch Control Form, often no pink forms.
-const BATCH_KINDS = ["Agency batch","Endorsement pack"];
+const BATCH_KINDS = ["Agency batch","Endorsement pack","Personnel action"];
 const COVER_TYPES = ["Endorsement Letter","DPM Minute","Reference Form A"];
 const isPack = b => b && b.BatchKind === "Endorsement pack";
 const ROLES = ["Data Entry","Checker","Manager (read only)","Admin"];
@@ -246,12 +250,13 @@ function resolveMe(){
 
 /* ---------------- loading ---------------- */
 async function loadAll(){
-  if (DEMO){ S = demoData(); return; }
+  if (DEMO){ S = demoData(); S.pactions = S.pactions || []; return; }
   await getSite();
   const keys = ["settings","agencies","ttypes","paycodes","doctypes","users","numbers","batches","lines","events"];
   const res = await Promise.all(keys.map(k => listItems(L[k]).catch(e => { e.list = L[k]; throw e; })));
   keys.forEach((k, i) => { if (k === "settings") S.settingRows = res[i]; else S[k] = res[i]; });
   S.settings = Object.fromEntries(S.settingRows.map(r => [r.Title, r.SettingValue ?? ""]));
+  try { S.pactions = await listItems(L.pactions); } catch(e){ S.pactions = []; S.paMissing = isMissingList(e); }   // setup kit v1.6
 }
 
 /* ---------------- agencies, transaction types ---------------- */
@@ -277,6 +282,7 @@ function weekEnding(d){
    One error anywhere = the whole batch is rejected (setting RejectWholeBatch).
    ===================================================================== */
 function checkBatch(b, ls, docs){
+  if (isPA(b)) return paCheckBatch(b, ls, docs);
   const out = [], E = (rule, msg, line) => out.push({ sev:"e", rule, msg, line }), W = (rule, msg, line) => out.push({ sev:"w", rule, msg, line });
   const tol = num(setting("AmountTolerance", "0")) + 0.005, maxTax = num(setting("MaxTaxPct", "40"));
   const pack = isPack(b), cov = b.CoverType || "cover document";
@@ -656,6 +662,7 @@ async function loadQr(){
 }
 const batchLink = b => `${location.origin}${location.pathname}#ref/${encodeURIComponent(b.Title)}`;
 async function printCover(){
+  if (isPA(ed.b)) return printFeedbackSheet();
   const b = ed.b; if (!b.Title) return tell("Save the batch first - the cover sheet carries its Batch Ref.", { title:"Cover sheet" });
   let qr = "";
   try { const q = (await loadQr())(0, "M"); q.addData(batchLink(b)); q.make(); qr = q.createSvgTag({ cellSize:3, margin:0 }); } catch {}
@@ -846,7 +853,8 @@ function renderKeep(id){ const pos = $("#" + id).selectionStart; render(); const
 /* =====================================================================
    BATCH EDITOR
    ===================================================================== */
-const blankLine = () => ({ EmployeeNo:"", EmployeeName:"", NatureOfClaim:"", PaymentCategory:"", PayCode:"", PeriodFrom:"", PeriodTo:"", PeriodText:"", Fortnights:"", Gross:"", Tax:"", Net:"", StatedTaxPct:"", PinkFormMatched:"No", MarkedPaid:false, Remarks:"" });
+const blankLine = () => isPA(ed?.b) ? blankPaLine() : payBlankLine();
+const payBlankLine = () => ({ EmployeeNo:"", EmployeeName:"", NatureOfClaim:"", PaymentCategory:"", PayCode:"", PeriodFrom:"", PeriodTo:"", PeriodText:"", Fortnights:"", Gross:"", Tax:"", Net:"", StatedTaxPct:"", PinkFormMatched:"No", MarkedPaid:false, Remarks:"" });
 const CTL = [["AgencyName","Agency (Department)","agency",1],["PayNo","Pay No","text",1,"23/26"],["PayDate","Pay Date","date",1],["FormType","Type of Form","form",1],
   ["NumberOfForms","Number of Forms","number",1],["BatchNumber","Batch Number"],["FirstAdviceNo","First Advice No"],["LastAdviceNo","Last Advice No"],
   ["RaisedBy","Batch Raised By","text",1],["RaisedByPhone","Telephone"],["RaisedDate","Date Raised","date",1],["ReceivedDate","Date Received by DPM","date",1],
@@ -870,7 +878,7 @@ function openBatch(id, mode = "manual"){
   } else {
     const b = S.batches.find(x => String(x.id) === String(id));
     if (!b){ tell("That batch wasn't found - it may have been removed."); go("batches"); return; }
-    ed = { b:{ ...b }, lines: batchLines(b.Title).sort((x, y) => String(x.Title).localeCompare(String(y.Title))).map(l => ({ ...l, MarkedPaid: l.LineStatus === "Held - marked paid" })), removed:[], docs:null, auto:new Set(), scan:newScan(), mode:"manual" };
+    ed = { b:{ ...b }, lines: isPA(b) ? paLinesOf(b.Title).map(l => ({ ...l })) : batchLines(b.Title).sort((x, y) => String(x.Title).localeCompare(String(y.Title))).map(l => ({ ...l, MarkedPaid: l.LineStatus === "Held - marked paid" })), removed:[], docs:null, auto:new Set(), scan:newScan(), mode:"manual" };
     if (!ed.lines.length) ed.lines = [blankLine()];
     ed.fast = isFast(b);
     loadDocs();
@@ -921,14 +929,14 @@ function renderEditor(banner){
   const ta = (k, label) => `<label class="fld w3"><span>${esc(label)}</span><textarea data-f="${k}" class="${ed.auto?.has(k) ? "auto" : ""}">${esc(b[k])}</textarea></label>`;
   document.body.classList.toggle("scanmode", scanMode);
   const head = `
-    <div class="edhead"><button class="btn" id="back">← Batches</button><h2>${esc(b.Title || (scanMode ? "New scanned batch" : "New batch"))}</h2>${pill(b.BatchStatus || "Draft")}${pack ? ` <span class="pill p-info">Endorsement pack</span>` : ""}
+    <div class="edhead"><button class="btn" id="back">← Batches</button><h2>${esc(b.Title || (scanMode ? "New scanned batch" : "New batch"))}</h2>${pill(b.BatchStatus || "Draft")}${pack ? ` <span class="pill p-info">Endorsement pack</span>` : isPA(b) ? ` <span class="pill p-info">Personnel action</span>` : ""}
       <span class="sub">${b.AgencyName ? esc(b.AgencyName) : ""}${b.PayNo ? " · Pay " + esc(b.PayNo) : ""}${b.ResubmissionOf ? " · resubmission of " + esc(b.ResubmissionOf) : ""}</span>
-      ${!scanMode && !b.id && !b.ResubmissionOf ? `<span class="grow" style="flex:1"></span><label class="fasttg" title="Only the columns of the old register spreadsheet, no checks - saved straight into the register"><input type="checkbox" id="fastTg" ${ed.fast ? "checked" : ""}> <b>Fast entry</b> <span class="note">spreadsheet columns only, no checks</span></label>`
+      ${!scanMode && !b.id && !b.ResubmissionOf && !isPA(b) ? `<span class="grow" style="flex:1"></span><label class="fasttg" title="Only the columns of the old register spreadsheet, no checks - saved straight into the register"><input type="checkbox" id="fastTg" ${ed.fast ? "checked" : ""}> <b>Fast entry</b> <span class="note">spreadsheet columns only, no checks</span></label>`
         : isFast(b) ? ` <span class="pill p-info">Fast entry</span>` : ""}</div>
     ${b.BatchStatus === "Rejected" || b.BatchStatus === "Returned to agency" ? `<div class="banner err"><b>Rejected</b>${b.AcceptedBy ? " by " + esc(b.AcceptedBy) + " on " + fmtDate(b.AcceptedDate) : ""}${b.ReturnedDate ? " · returned to agency " + fmtDate(b.ReturnedDate) : ""}<div style="white-space:pre-wrap;margin-top:6px">${esc(b.RejectionReasons)}</div></div>` : ""}
     ${isMigrated(b) ? `<div class="banner"><b>From the old register</b> (${esc(b.SourceSheet || "")}) - imported as it was typed, not checked against the paper documents.<div style="white-space:pre-wrap;margin-top:6px">${esc(b.BatchNotes || "")}</div></div>` : ""}`;
   const form = `    <div id="edForm" class="${can ? "" : "readonly"}">
-    <div class="sec s-ctl"><h3>1 · ${pack ? "Cover - DPM minute or endorsement letter" : "Batch Control Form"}</h3>
+    ${isPA(b) ? paSectionsHtml(can, badLines) : `    <div class="sec s-ctl"><h3>1 · ${pack ? "Cover - DPM minute or endorsement letter" : "Batch Control Form"}</h3>
       <div class="fg">${field(["BatchKind","Batch kind","kind"])}<p class="note w2" style="align-self:end;margin:0">${pack ? "DPM's own minute or Secretary's letter with the schedules - no Batch Control Form." : "Submitted by the agency with a Batch Control Form and a pink form per employee."}</p></div>
       <div class="fg" style="margin-top:12px">${(pack ? COVER : CTL).map(field).join("")}${pack ? ta("CoverOtherAmounts", "Other amounts stated on the cover (one per line)") : ""}</div></div>
     <div class="sec s-sum"><h3>2 · DPM Validated Summary</h3><div class="fg">${SUM.map(field).join("")}
@@ -939,6 +947,7 @@ function renderEditor(banner){
       <tbody id="lnBody">${ed.lines.map((l, i) => lineRow(l, i, badLines.has(i))).join("")}</tbody>
       <tfoot><tr><td colspan="10">Totals (${ed.lines.length} line${ed.lines.length === 1 ? "" : "s"})</td><td id="tG">${kina(sumOf(ed.lines, "Gross"))}</td><td id="tT">${kina(sumOf(ed.lines, "Tax"))}</td><td id="tN">${kina(sumOf(ed.lines, "Net"))}</td><td colspan="6"></td></tr></tfoot></table></div>
       ${can ? `<div style="margin-top:10px"><button class="btn" id="addLn">+ Add line</button> <span class="note">Tick <b>Pink ✓</b> when the employee's Special Offline Payment Form is in the batch and matches. Tick <b>Paid?</b> if someone has written "Paid" on it.</span></div>` : ""}</div>
+`}
     </div>
     <div class="sec s-chk" id="chkSec">${isMigrated(b) ? migratedFlagsHtml() : quietChecks() ? quietChecksHtml() : checksHtml(checks)}</div>
     ${reviewShown() ? `<div class="sec s-rev" id="revSec">${reviewHtml()}</div>` : ""}
@@ -957,6 +966,8 @@ function renderEditor(banner){
   bindEditor();
 }
 function bindScanStart(){
+  $$('input[name="scKind"]').forEach(r => r.onchange = () => { ed.b.BatchKind = r.value === "pa" ? PA_KIND : "Agency batch";
+    if (r.value === "pa") ed.defaults?.delete("BatchKind"); else ed.defaults?.add("BatchKind"); ed.lines = [blankLine()]; render(); });
   $("#back").onclick = async () => { if (ed.dirty && !(await leaveUnsaved())) return; ed = null; go("batches"); route(); };
   bindScan();
 }
@@ -1042,7 +1053,7 @@ function actionButtons(nErr, own){
   if (canCheck() && ["Draft","Submitted for check"].includes(s) && ed.b.Title) out.push(`<button class="btn danger" id="aReject">Reject batch…</button>`);
   if (canCheck() && s === "Submitted for check") out.push(`<button class="btn primary" id="aAccept" ${nErr || own ? "disabled" : ""} title="${own ? "You can't accept a batch you entered" : nErr ? "Every check must pass" : ""}">Accept</button>`);
   if (canEnter() && s === "Rejected") out.push(`<button class="btn" id="aReturn">Mark returned to agency</button>`);
-  if (ed.b.Title) out.unshift(`<button class="btn" id="aCover" title="Print the batch cover sheet - details, errors, queries, checks and a barcode">Cover sheet</button>`);
+  if (ed.b.Title) out.unshift(`<button class="btn" id="aCover" title="Print the batch cover sheet - details, errors, queries, checks and a barcode">${isPA(ed.b) ? "Feedback Sheet" : "Cover sheet"}</button>`);
   if (canEnter() && ["Rejected","Returned to agency"].includes(s)) out.push(`<button class="btn primary" id="aResub">Enter resubmission</button>`);
   return out.join(" ");
 }
@@ -1052,8 +1063,8 @@ function refreshChecks(){
   const errs = checks.filter(c => c.sev === "e"), bad = new Set(errs.filter(c => c.line != null).map(c => c.line));
   $("#chkSec").innerHTML = checksHtml(checks);
   $$("#lnBody tr").forEach(tr => { const i = +tr.dataset.row; tr.classList.toggle("bad", bad.has(i)); tr.querySelectorAll("input.n").forEach(x => x.classList.toggle("e", bad.has(i)));
-    const l = ed.lines[i]; tr.querySelector(".rate").textContent = num(l.Gross) > 0 ? (num(l.Tax) / num(l.Gross) * 100).toFixed(1) + "%" : ""; });
-  $("#tG").textContent = kina(sumOf(ed.lines, "Gross")); $("#tT").textContent = kina(sumOf(ed.lines, "Tax")); $("#tN").textContent = kina(sumOf(ed.lines, "Net"));
+    const l = ed.lines[i], rt = tr.querySelector(".rate"); if (rt) rt.textContent = num(l.Gross) > 0 ? (num(l.Tax) / num(l.Gross) * 100).toFixed(1) + "%" : ""; });
+  if ($("#tG")){ $("#tG").textContent = kina(sumOf(ed.lines, "Gross")); $("#tT").textContent = kina(sumOf(ed.lines, "Tax")); $("#tN").textContent = kina(sumOf(ed.lines, "Net")); }
   const own = norm(ed.b.EnteredBy) && norm(ed.b.EnteredBy) === norm(me.name);
   $("#actNote").textContent = actionNote(errs.length, own);
   const sub = $("#aSubmit"); if (sub) sub.disabled = !!errs.length;
@@ -1065,8 +1076,8 @@ function bindEditor(){
   const form = $("#edForm");
   form.addEventListener("input", e => {
     const t = e.target;
-    if (t.dataset.f){ ed.b[t.dataset.f] = t.value; ed.auto?.delete(t.dataset.f); ed.defaults?.delete(t.dataset.f); t.classList.remove("auto"); ed.dirty = true;
-      if (t.dataset.f === "BatchKind"){ keepScroll(render); return; } refreshChecks(); }
+    if (t.dataset.f){ const prevKind = ed.b.BatchKind; ed.b[t.dataset.f] = t.value; ed.auto?.delete(t.dataset.f); ed.defaults?.delete(t.dataset.f); t.classList.remove("auto"); ed.dirty = true;
+      if (t.dataset.f === "BatchKind"){ paKindChanged(prevKind); keepScroll(render); return; } refreshChecks(); }
     else if (t.dataset.l != null){ const l = ed.lines[+t.dataset.l], k = t.dataset.k; l._auto?.delete(k); l._edited = true; t.classList.remove("auto");
       if (t.type === "checkbox") l[k] = k === "MarkedPaid" ? t.checked : (t.checked ? "Yes" : "No"); else l[k] = t.value;
       // fill net from gross - tax when net is still empty
@@ -1120,7 +1131,7 @@ const B_FIELDS = ["AgencyName","BatchNumber","PayNo","PayDate","FormType","Numbe
   "TotalGross","TotalTax","TotalNet","AgencyClaimedGross","ReceivedDate","BatchStatus",
   "BatchKind","CoverType","CoverRef","CoverDate","CoverFrom","CoverClaims","CoverGross","CoverTax","CoverNet","CoverOtherAmounts",
   "BudgetLabel","BudgetPayNo","BudgetAmount","BudgetSpent","BudgetForecast","BudgetPrinted",
-  "ReadNotes","ReadData","ReviewFindings","ReviewedOn","ReviewedBy","Dismissed","RejectionReasons","ReturnedDate","ResubmissionOf","EnteredBy","EnteredDate","VerifiedBy","VerifiedDate","AcceptedBy","AcceptedDate","CaptureMethod","BatchNotes"];
+  "ReadNotes","ReadData","ReviewFindings","ReviewedOn","ReviewedBy","Dismissed","RejectionReasons","ReturnedDate","ResubmissionOf","EnteredBy","EnteredDate","VerifiedBy","VerifiedDate","AcceptedBy","AcceptedDate","CaptureMethod","BatchNotes","PspoRef","Division","ActionType","EffectivePay","Deadline","CompletedOn","FeedbackNotes","CrossChecks"];
 const L_FIELDS = ["EmployeeNo","EmployeeName","NatureOfClaim","PaymentCategory","PayCode","PeriodFrom","PeriodTo","PeriodText","Fortnights","Gross","Tax","Net","StatedTaxPct","PinkFormMatched","Remarks","AgencyClaimedGross","AgencyClaimedTax","AgencyClaimedNet","Designation","GradeStep","Reason","PeriodEndDate"];
 const NUMERIC = new Set(["CoverClaims","CoverGross","CoverTax","CoverNet","BudgetAmount","BudgetSpent","BudgetForecast","NumberOfForms","TotalGross","TotalTax","TotalNet","AgencyClaimedGross","Fortnights","Gross","Tax","Net","StatedTaxPct","AgencyClaimedTax","AgencyClaimedNet","TaxRatePct","LineCount"]);
 function clean(obj, keys){ const o = {}; keys.forEach(k => { let v = obj[k]; if (v === undefined) return; if (NUMERIC.has(k)) v = v === "" || v == null ? null : num(v); else v = v == null ? "" : String(v); o[k] = v; }); return o; }
@@ -1134,7 +1145,7 @@ async function saveBatch(newStatus, opts = {}){
     const a = matchAgency(b.AgencyName); if (a) b.AgencyName = a.Title;
     if (!String(b.AgencyName || "").trim()) throw new Error("enter the agency first");
     // drop completely empty lines
-    ed.lines = ed.lines.filter(l => L_FIELDS.some(k => l[k] !== "" && l[k] != null && !(k === "PinkFormMatched" && l[k] === "No")) || l.MarkedPaid || l.id);
+    ed.lines = isPA(b) ? ed.lines.filter(paLineUsed) : ed.lines.filter(l => L_FIELDS.some(k => l[k] !== "" && l[k] != null && !(k === "PinkFormMatched" && l[k] === "No")) || l.MarkedPaid || l.id);
     if (!b.Title) b.Title = await nextRef();
     if (wasNew){ b.EnteredBy = me.name; b.EnteredDate = TODAY; }
     if (newStatus) b.BatchStatus = newStatus; else b.BatchStatus = prev;
@@ -1148,7 +1159,8 @@ async function saveBatch(newStatus, opts = {}){
     b.id = b.id || saved.id; Object.assign(b, fields);
     const bi = S.batches.findIndex(x => String(x.id) === String(b.id)); if (bi >= 0) S.batches[bi] = { ...b }; else S.batches.push({ ...b });
     // lines
-    for (let i = 0; i < ed.lines.length; i++){
+    if (isPA(b)) await savePaLines(b, fields, errs);
+    else for (let i = 0; i < ed.lines.length; i++){
       const l = ed.lines[i], le = lineErr(i);
       const status = st === "Rejected" || st === "Returned to agency" ? "Rejected" : l.MarkedPaid ? "Held - marked paid" : st === "Accepted" ? "OK" : le.length ? "Query" : "Pending";
       const lf = { Title:`${b.Title}-${pad(i+1, 2)}`, BatchRef:b.Title, AgencyName:b.AgencyName, TransactionType:b.TransactionType, PayNo:b.PayNo, WeekEnding:fields.WeekEnding,
@@ -1158,12 +1170,12 @@ async function saveBatch(newStatus, opts = {}){
       const li = S.lines.findIndex(x => String(x.id) === String(l.id)); const copy = { ...l }; delete copy.MarkedPaid; delete copy._autoNet; delete copy._auto;
       if (li >= 0) S.lines[li] = copy; else S.lines.push(copy);
     }
-    for (const g of ed.removed){ if (!DEMO) await deleteListItem(L.lines, g.id); S.lines = S.lines.filter(x => String(x.id) !== String(g.id)); }
-    ed.removed = [];
+    if (!isPA(b)){ for (const g of ed.removed){ if (!DEMO) await deleteListItem(L.lines, g.id); S.lines = S.lines.filter(x => String(x.id) !== String(g.id)); }
+      ed.removed = []; }
     // audit trail
-    if (wasNew) await logEvent(b.Title, b.ResubmissionOf ? "Resubmitted" : "Created", b.ResubmissionOf ? `Resubmission of ${b.ResubmissionOf}` : `${ed.lines.length} line(s), ${kina(sumOf(ed.lines, "Gross"))} gross`);
+    if (wasNew) await logEvent(b.Title, b.ResubmissionOf ? "Resubmitted" : "Created", b.ResubmissionOf ? `Resubmission of ${b.ResubmissionOf}` : sizeText());
     if (opts.event) await logEvent(b.Title, opts.event, opts.details || "");
-    else if (newStatus && newStatus !== prev) await logEvent(b.Title, newStatus, newStatus === "Submitted for check" ? `${ed.lines.length} line(s), ${kina(sumOf(ed.lines, "Net"))} net, no errors` : "");
+    else if (newStatus && newStatus !== prev) await logEvent(b.Title, newStatus, newStatus === "Submitted for check" ? `${sizeTextNet()}, no errors` : "");
     else if (!wasNew && prev !== "Draft") await logEvent(b.Title, "Edited", `${errs.length} error(s) after the change`);
     ed.dirty = false; ed.isNew = false;
     toast(newStatus ? `${b.Title}: ${b.BatchStatus}` : `${b.Title} saved`);
@@ -1177,9 +1189,9 @@ async function saveBatch(newStatus, opts = {}){
 async function decide(status){
   const b = ed.b;
   if (norm(b.EnteredBy) === norm(me.name)) return tell("You entered this batch, so another Checker must accept it.", { title:"Accept batch" });
-  if (!(await ask(`Accept ${b.Title}?\n\n${ed.lines.length} line(s), ${kina(sumOf(ed.lines, "Net"))} net.\nThe batch is then locked.`, { title:"Accept batch", ok:"Accept" }))) return;
+  if (!(await ask(`Accept ${b.Title}?\n\n${sizeTextNet()}.\nThe batch is then locked.`, { title:"Accept batch", ok:"Accept" }))) return;
   b.AcceptedBy = me.name; b.AcceptedDate = TODAY; b.VerifiedBy = me.name; b.VerifiedDate = TODAY;
-  await saveBatch(status, { event:"Accepted", details:`${ed.lines.length} line(s), ${kina(sumOf(ed.lines, "Gross"))} gross, ${kina(sumOf(ed.lines, "Net"))} net` });
+  await saveBatch(status, { event:"Accepted", details: isPA(b) ? sizeText() : `${ed.lines.length} line(s), ${kina(sumOf(ed.lines, "Gross"))} gross, ${kina(sumOf(ed.lines, "Net"))} net` });
 }
 function rejectDialog(){
   const errs = checkBatch(ed.b, ed.lines, ed.docs).filter(c => c.sev === "e");
@@ -1199,7 +1211,7 @@ function rejectDialog(){
 async function startResubmission(){
   const old = ed.b;
   ed = { b:{ ...Object.fromEntries(B_FIELDS.map(k => [k, old[k]])), BatchStatus:"Draft", ResubmissionOf:old.Title, ReceivedDate:TODAY, RejectionReasons:"", ReturnedDate:"", AcceptedBy:"", AcceptedDate:"", VerifiedBy:"", VerifiedDate:"", EnteredBy:"", EnteredDate:"", CaptureMethod:"Manual entry" },
-    lines: ed.lines.map(l => { const c = {}; L_FIELDS.forEach(k => c[k] = l[k] ?? ""); c.MarkedPaid = false; return c; }), removed:[], docs:[], isNew:true, dirty:true, auto:new Set(), scan:newScan() };
+    lines: isPA(old) ? ed.lines.map(l => { const c = {}; PA_L_FIELDS.forEach(k => c[k] = l[k] ?? ""); return c; }) : ed.lines.map(l => { const c = {}; L_FIELDS.forEach(k => c[k] = l[k] ?? ""); c.MarkedPaid = false; return c; }), removed:[], docs:[], isNew:true, dirty:true, auto:new Set(), scan:newScan() };
   history.replaceState(null, "", "#batch/new");
   render(); toast(`Copied from ${old.Title} - correct it from the new documents, then save`);
 }
@@ -1222,7 +1234,7 @@ function docsHtml(){
   const canUp = canEnter() && !["Accepted"].includes(ed.b.BatchStatus);
   return `${ed.docErr ? `<div class="banner err">${esc(ed.docErr)}</div>` : ""}
     ${rows ? `<div class="tablewrap docs" style="box-shadow:none"><table style="min-width:600px"><thead><tr><th>File</th><th>Document type</th><th>Emp / File No</th><th>Name</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="note">No documents attached yet. Scanning is optional while testing - the batch can be entered from the paper forms.</p>`}
-    ${canUp ? `<div class="upl"><label class="fld"><span>Document type</span><select id="upT">${DOC_TYPES.map(t => opt(t, "")).join("")}</select></label>
+    ${canUp ? `<div class="upl"><label class="fld"><span>Document type</span><select id="upT">${(isPA(ed.b) ? PA_TYPES : DOC_TYPES).map(t => opt(t, "")).join("")}</select></label>
       <label class="fld"><span>Employee (pink forms and calculations)</span><select id="upE"><option value="">-</option>${ed.lines.filter(l => l.EmployeeNo).map(l => `<option value="${esc(l.EmployeeNo)}">${esc(l.EmployeeNo + " " + (l.EmployeeName || ""))}</option>`).join("")}</select></label>
       <label class="fld"><span>Scan(s) - PDF or image</span><input type="file" id="upF" multiple accept=".pdf,image/*"></label>
       <button class="btn primary" id="upGo">Upload</button></div>
@@ -1628,6 +1640,8 @@ function scanStartHtml(){
   const on = readOn();
   return `<div class="card startscan" id="scanSec">
     <h2>Step 1 · Load the scanned batch</h2>
+    <div class="revbar"><b>This is</b> <label><input type="radio" name="scKind" value="pay" ${isPA(ed.b) ? "" : "checked"}> a payment batch or endorsement pack</label>
+      <label><input type="radio" name="scKind" value="pa" ${isPA(ed.b) ? "checked" : ""}> a personnel action pack (hires, terminations, transfers, higher duties ...)</label></div>
     <p>Scan the whole batch - the Batch Control Form, the DPM Validated Summary, every pink form and any calculation sheets - into <b>one PDF</b>, using the scanner's own software or the Windows Scan app. Phone photos (JPEG or PNG) work too.</p>
     <label class="drop" id="dropZone"><input type="file" id="scF" multiple accept=".pdf,application/pdf,image/*" hidden>
       <span class="big">Drop the scanned PDF here</span><span class="note">or click to choose the file</span></label>
@@ -1660,8 +1674,8 @@ function scanTopHtml(){
     <div class="strip">${pages.map((p, i) => `<div class="pg ${sc.view === i ? "on" : ""}">
         <img src="${p.thumb}" data-view="${i}" alt="Page ${p.n}" style="transform:rotate(${p.rot}deg)" title="Show this page">
         <div class="pgn"><span>Page ${p.n}</span>${st(p)}</div>
-        <select data-pgt="${i}" ${can ? "" : "disabled"} title="Document type">${READ_TYPES.map(t => opt(t, p.type)).join("")}</select>
-        <select data-pge="${i}" ${can ? "" : "disabled"} title="Employee this page belongs to">${empOpts(p.emp)}</select>
+        <select data-pgt="${i}" ${can ? "" : "disabled"} title="Document type">${(isPA(ed.b) ? ["Auto-detect", ...PA_TYPES] : READ_TYPES).map(t => opt(t, p.type)).join("")}</select>
+        ${isPA(ed.b) ? "" : `<select data-pge="${i}" ${can ? "" : "disabled"} title="Employee this page belongs to">${empOpts(p.emp)}</select>`}
         ${can ? `<button class="btn sm" data-read="${i}" ${on && !sc.busy ? "" : "disabled"}>${p.status === "read" ? "Read again" : "Read this page"}</button>` : ""}
       </div>`).join("")}</div>
   </div>`;
@@ -1732,6 +1746,10 @@ async function readPages(idx){
         p.checkedTurn = true; const t = await pageTurn(p);
         if (t){ p.rot = t; p.turned = true; sc.notes.push(`Page ${p.n}: scanned ${t === 180 ? "upside down" : "sideways"} - turned before reading`); sc.busyText = `Reading page ${p.n} (turned the right way up)…`; keepScroll(render); }
       }
+      if (isPA(ed.b)){   // a personnel-action pack: its own reading; blank backs are skipped
+        if (await isBlankPage(p).catch(() => false)){ p.type = "Blank or back of page"; p.status = "read"; p.note = ""; ok++; continue; }
+        const g = await paReadForEditor(p); sc.notes.push(...applyPaRead(p, g)); keepRead(p, g); p.status = "read"; p.note = ""; ok++; ed.dirty = true; continue;
+      }
       let f = await callReader(p);
       let turn = [90, 180, 270].includes(f.upright) ? f.upright : 0;
       if (!turn && (f.unclear || []).some(u => /upside[ -]?down|inverted/i.test(u))) turn = 180;
@@ -1789,6 +1807,7 @@ async function readPages(idx){
       sc.notes.push(...applyRead(p, f)); keepRead(p, f); p.status = "read"; p.note = ""; ok++; ed.dirty = true; }
     catch(e){ p.status = "error"; p.note = e.message; bad++; failed.push(`Page ${p.n}: ${e.message}`); }
   }
+  if (isPA(ed.b) && ok) await paAfterRead();
   sc.busy = false; sc.busyText = "";
   autoKind();
   ed.b.ReadNotes = [...new Set([...lines(ed.b.ReadNotes), ...sc.notes])].join("\n");
@@ -1824,8 +1843,9 @@ function reviewHtml(){
   const r = reviewData(), notes = lines(ed.b.ReadNotes), cls = { Query:"e", Check:"w", Note:"n" };
   return `<h3>Points to query <span class="note" style="text-transform:none;letter-spacing:0;font-weight:400">a review of the whole batch - suggestions for the Checker, not decisions</span></h3>
     ${r ? `${r.summary ? `<p>${esc(r.summary)}</p>` : ""}<ul class="chk">${activeFindings().map(f => `<li class="${cls[f.severity] || "w"}"><span class="tag">${esc(f.severity || "Check")}</span><span>${linkPages(f.point)}${f.documents ? `<div class="docref">${linkPages(f.documents)}</div>` : ""}</span>${dismissBtn(findingKey(f), "w", f.point)}</li>`).join("") || `<li><span class="okline">Nothing further to query.</span></li>`}</ul>
+      ${(r.confirm || []).length ? `<h3 style="margin-top:12px">Confirm before keying</h3><ul class="chk">${r.confirm.map(c => `<li class="n"><span class="tag">Confirm</span><span>${linkPages(c)}</span></li>`).join("")}</ul>` : ""}
       <p class="note" style="margin-top:8px">Reviewed ${esc(r.at || "")} by ${esc(r.by || "")}. ${ed.dirty ? " Save the batch to keep it." : " Saved with the batch."}</p>`
-    : `<p class="note">${canReview() ? "When the batch is entered or read from the scan, <b>Review the batch</b> looks across every document for anything to query: figures that don't agree between documents, dates out of order, salaries, rates or periods that don't match the contract or the date someone left, and matters missing from the pack." : "Not reviewed."}</p>`}
+    : `<p class="note">${!canReview() ? "Not reviewed." : isPA(ed.b) ? "When the pack is entered or read from the scan, <b>Review the batch</b> looks across every document for anything to query before keying: file numbers and names that differ, officers not covered by the approval, action types, effective pay and dates, conditions and standing instructions - and lists what to confirm in Ascender." : "When the batch is entered or read from the scan, <b>Review the batch</b> looks across every document for anything to query: figures that don't agree between documents, dates out of order, salaries, rates or periods that don't match the contract or the date someone left, and matters missing from the pack."}</p>`}
     <div class="revbar">${canReview() ? `<button class="btn primary" id="revGo" ${ed.revBusy ? "disabled" : ""}>${ed.revBusy ? "Reviewing… (up to 30 seconds)" : r ? "Review again" : "Review the batch"}</button>` : ""}
       ${r && r.findings.length ? `<button class="btn" id="revCopy">Copy the list</button>` : ""}</div>
     ${dismissedHtml()}
@@ -1886,15 +1906,17 @@ List what should be queried that the automatic checks do NOT already show, and t
 Rules: be specific - give the figures, the documents and the pages. Compare every date with today's date before writing about it. Leave out any point you work through and find is fine - never write "wait" or correct yourself in a point. How the pages were scanned or turned is not a point to raise. Say "check" or "may" where you're not sure; never invent a figure that isn't below. Ignore differences under K0.05. At most 12 points, most important first, each under 60 words. If there is nothing to query, return no findings.`;
 async function reviewBatch(){
   if (!canReview() || ed.revBusy) return;
-  if (!ed.lines.some(l => num(l.Gross) > 0) && !readDataOf(ed.b).length) return tell("Enter the payment lines, or read the scan, first.", { title:"Review the batch" });
+  const pa = isPA(ed.b);
+  if (!(pa ? ed.lines.some(paLineUsed) : ed.lines.some(l => num(l.Gross) > 0)) && !readDataOf(ed.b).length) return tell(`Enter the ${pa ? "officers" : "payment lines"}, or read the scan, first.`, { title:"Review the batch" });
   ed.revBusy = true; keepScroll(render);
   try {
-    const r = await callAws(JSON.stringify({ mode:"review", text: reviewText(), instructions: REVIEW_INSTRUCTIONS, schema: reviewSchema() }));
+    const r = await callAws(JSON.stringify(pa ? { mode:"review", text: paBatchReviewText(), instructions: PA_REVIEW_INSTRUCTIONS, schema: paReviewSchema() }
+      : { mode:"review", text: reviewText(), instructions: REVIEW_INSTRUCTIONS, schema: reviewSchema() }));
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? "the reading service didn't accept your sign-in" : r.status === 503 || r.status === 504 ? "the review took longer than 30 seconds - press Review again" : r.status === 400 && /image/i.test(j.error || "") ? "the AWS service hasn't been updated for reviews yet - see aws/README-AWS.md" : j.error || j.message || `review service error ${r.status}`);
     const f = j.fields || {};
     const gone = new Set(dismissedOf(ed.b).map(d => d.key));
-    const res = { at:`${TODAY} ${hhmm(new Date())}`, by:me.name, model:j.model || "", summary:f.summary || "", findings:(f.findings || []).filter(x => x && x.point && !gone.has(findingKey(x))).slice(0, 12) };
+    const res = { at:`${TODAY} ${hhmm(new Date())}`, by:me.name, model:j.model || "", summary:f.summary || "", findings:(f.findings || []).filter(x => x && x.point && !gone.has(findingKey(x))).slice(0, 12), ...(pa ? { confirm:(f.confirm || []).filter(Boolean).slice(0, 6) } : {}) };
     const wasClean = !ed.dirty;
     ed.b.ReviewFindings = JSON.stringify(res); ed.b.ReviewedOn = res.at; ed.b.ReviewedBy = me.name; ed.dirty = true;
     ed.revBusy = false;
