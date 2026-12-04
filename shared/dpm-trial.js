@@ -42,7 +42,8 @@ function paSchema(){
       agency:sS("the agency (department, provincial administration, authority) whose officers the action is for - NEVER the Department of Personnel Management or one of its own wings, directorates or regions"),
       actionType:sS("e.g. New hire, Termination - deceased, Termination - abscondment, Transfer, Higher duties, Contract renewal, Recategorisation, Promotion, Reinstatement"),
       officersStated:sN("how many officers the document SAYS the action covers, e.g. 'x3 New Hires' -> 3, 'TWO (2) OFFICERS' -> 2"),
-      effectivePay:sS("the pay period the action takes effect, e.g. 'pay 21/2026'"),
+      effectivePay:sS("the pay period the action takes effect or starts, from ANY wording on the page - 'pay 21/2026', 'EP 17/2026', 'PPE 15/2026', 'w.e.f. pay 19', typed or handwritten"),
+      formCode:sS("a form number printed on the page, e.g. FC029, PAT4.13"),
       effectiveDate:sS(),
       deadline:sS("a deadline written on the page, e.g. on the PSPO slip"),
       assessment:sS("PSPO slip: the Assessment box, as written"),
@@ -73,6 +74,7 @@ Kinds of page:
 - Blank or back of page: nothing but faint marks, a stamp showing through or the reverse of another page -> ONLY documentType
 - anything else -> Other Supporting Document
 For every page except a Feedback Sheet or a blank page, fill "doc" with what is on the page.
+Effective pay: look everywhere on the page, including handwritten notes and stamps (e.g. 'EP 17/2026', 'OK for PPE 15/2026').
 Officer tables: one entry in "officers" for EVERY row, copying status words such as 'Applicant Decline' or 'DO NOT HIRE' into status.
 Copy names letter by letter as written; don't correct spelling. Employee / file numbers keep leading zeros.
 Dates on these documents are written day / month / year (PNG). Return them as YYYY-MM-DD.
@@ -131,25 +133,48 @@ function paCrossChecks(pages){
   const groups = new Map(); rows.forEach((r, i) => { const k = root(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
   const people = [...groups.values()].map(g => ({ rows:g, name:g.map(r => r.name).filter(Boolean).sort((a, b) => b.length - a.length)[0] || `file ${g[0].fileNo}`,
     declined:g.some(r => DECLINED.test(`${r.status || ""} ${r.action || ""} ${r.reason || ""}`)) }));
-  const L = [], issues = { files:0, counts:0, actions:0, pay:0, dates:0 };
+  const L = [], issues = { files:0, names:0, counts:0, actions:0, pay:0, dates:0, integrity:0, offline:0 }, doubt = new Set();
 
   // file numbers
   const fileLines = [];
   people.forEach(pp => {
     const byNo = new Map();
     pp.rows.filter(r => digitsOf(r.fileNo)).forEach(r => { const k = digitsOf(r.fileNo).replace(/^0+/, ""); if (!byNo.has(k)) byNo.set(k, { shown:String(r.fileNo).trim(), pages:[] }); byNo.get(k).pages.push(r.page); });
+    if (byNo.size > 1) pp.rows.forEach(r => doubt.add(r.page));
     if (byNo.size > 1) fileLines.push(`${pp.name}: ${[...byNo.values()].map(v => `${v.shown} (${pgList(v.pages)})`).join(" vs ")}`);
   });
   issues.files = fileLines.length;
   L.push(fileLines.length ? `FILE NUMBERS THAT DIFFER for the same officer (${fileLines.length}):` : "File numbers: each officer has one file number wherever it appears.");
   fileLines.slice(0, 15).forEach(x => L.push(`- ${x}`)); if (fileLines.length > 15) L.push(`- ... and ${fileLines.length - 15} more`);
 
+  // names spelled differently for the same officer (grouped by file number)
+  const nameLines = [];
+  people.forEach(pp => {
+    const byName = new Map();
+    pp.rows.filter(r => r.name).forEach(r => { const k = nameWords(r.name).sort().join(" "); if (!k) return; if (!byName.has(k)) byName.set(k, { shown:String(r.name).trim(), pages:[] }); byName.get(k).pages.push(r.page); });
+    if (byName.size > 1){ pp.rows.forEach(r => doubt.add(r.page)); nameLines.push(`${[...byName.values()].map(v => `"${v.shown}" (${pgList(v.pages)})`).join(" vs ")}`); }
+  });
+  issues.names = nameLines.length;
+  if (nameLines.length){ L.push(`NAMES SPELLED DIFFERENTLY for the same file number (${nameLines.length}):`); nameLines.slice(0, 10).forEach(x => L.push(`- ${x}`)); }
+
+  // pack integrity: officers named only on supporting papers, not on any authorising document
+  // "supporting papers" = forms and other papers; letters, minutes, the PSPO slip and officer lists or trackers name who the action is for
+  const SUPPORT = ["Termination Advice","Separation Advice","Variation Advice","Higher Duties Request","Disciplinary Notice","Other Supporting Document","Batch Control Form"];
+  const extra = people.filter(pp => pp.rows.every(r => SUPPORT.includes(r.type))), authorised = people.filter(pp => !extra.includes(pp));
+  if (authorised.length && extra.length){
+    issues.integrity = extra.length;
+    L.push(`PACK INTEGRITY: ${authorised.length} officer(s) named on the letters, minute, PSPO slip or officer lists; ${extra.length} more named ONLY on supporting papers - possibly misfiled or not covered by the approval: ${extra.slice(0, 10).map(pp => `${pp.name} (${pgList(pp.rows.map(r => r.page))})`).join("; ")}${extra.length > 10 ? "; ..." : ""}`);
+  }
+  const years = pages.map(p => (isoOf(p.read?.doc?.date) || "").slice(0, 4)).filter(Boolean).map(Number).sort((a, b) => a - b);
+  if (years.length > 1 && years.at(-1) - years[0] >= 5){ issues.integrity++; L.push(`DOCUMENT DATES span ${years[0]} to ${years.at(-1)} - check older papers belong to this action.`); }
+
   // counts
   const stated = pages.filter(p => num(p.read?.doc?.officersStated) > 0).map(p => ({ n:num(p.read.doc.officersStated), page:p.n, type:p.type }));
-  const declined = people.filter(pp => pp.declined), toAction = people.length - declined.length;
+  const base = authorised.length && extra.length ? authorised : people;      // when papers look misfiled, count the authorised officers
+  const declined = base.filter(pp => pp.declined), toAction = base.length - declined.length;
   const statedVals = [...new Set(stated.map(s => s.n))];
-  if (statedVals.length > 1 || (statedVals.length === 1 && statedVals[0] !== toAction && statedVals[0] !== people.length)) issues.counts = 1;
-  L.push(`OFFICERS: ${people.length} different officer(s) named across the pack${declined.length ? `, of whom ${declined.length} marked declined / not to be actioned (${declined.slice(0, 8).map(d => d.name).join("; ")}${declined.length > 8 ? "; ..." : ""})` : ""} -> ${toAction} to action.`);
+  if (statedVals.length > 1 || (statedVals.length === 1 && statedVals[0] !== toAction && statedVals[0] !== base.length)) issues.counts = 1;
+  L.push(`OFFICERS: ${people.length} different officer(s) named across the pack${base !== people ? ` (${base.length} on the authorising documents - counted below)` : ""}${declined.length ? `, of whom ${declined.length} marked declined / not to be actioned (${declined.slice(0, 8).map(d => d.name).join("; ")}${declined.length > 8 ? "; ..." : ""})` : ""} -> ${toAction} to action.`);
   L.push(stated.length ? `Number of officers the documents SAY: ${stated.map(s => `${s.n} (p${s.page} ${s.type})`).join("; ")}${issues.counts ? "  <- does not agree" : ""}` : "No document states a number of officers.");
   if (people.length <= 12) L.push(`Officers found: ${people.map(pp => `${pp.name}${pp.rows.find(r => r.fileNo)?.fileNo ? ` [${pp.rows.find(r => r.fileNo).fileNo}]` : ""} (${pgList(pp.rows.map(r => r.page))})`).join("; ")}`);
 
@@ -163,9 +188,17 @@ function paCrossChecks(pages){
 
   // effective pay
   const pays = new Map();
-  pages.forEach(p => { const k = payOf(p.read?.doc?.effectivePay); if (k){ if (!pays.has(k)) pays.set(k, []); pays.get(k).push(p.n); } });
+  const PAY_RE = /\b(?:pay|ppe|ep|pp|pay\s*period)\s*(?:no\.?\s*)?(\d{1,2})\s*\/\s*(20\d{2})/gi;
+  pages.forEach(p => {
+    const found = new Set([payOf(p.read?.doc?.effectivePay)].filter(Boolean));
+    for (const m of JSON.stringify(p.read?.doc || {}).matchAll(PAY_RE)) found.add(`pay ${Number(m[1])}/${m[2]}`);
+    found.forEach(k => { if (!pays.has(k)) pays.set(k, []); pays.get(k).push(p.n); });
+  });
   issues.pay = pays.size > 1 ? 1 : 0;
-  L.push(pays.size ? `EFFECTIVE PAY: ${[...pays].map(([k, v]) => `${k} (${pgList(v)})`).join("; ")}${pays.size > 1 ? "  <- more than one" : ""}` : "No effective pay period stated.");
+  L.push(pays.size ? `PAY PERIODS mentioned: ${[...pays].map(([k, v]) => `${k} (${pgList(v)})`).join("; ")}${pays.size > 1 ? "  <- more than one: say which is the effective pay and what the others are for" : ""}` : "No pay period mentioned anywhere in the pack.");
+  // an offline payment form in the pack
+  const offline = pages.filter(p => /fc\s*0?29/i.test(`${p.read?.doc?.formCode || ""} ${p.read?.doc?.title || ""}`) || /offline\s*payment/i.test(`${p.read?.doc?.title || ""} ${p.read?.doc?.subject || ""}`));
+  if (offline.length){ issues.offline = 1; L.push(`OFFLINE PAYMENT FORM in the pack (${pgList(offline.map(p => p.n))}): check which periods it pays against any back pay to be keyed in Ascender - double-payment risk.`); }
 
   // effective dates: per officer, and across the pack's documents
   const dateLines = [];
@@ -183,7 +216,7 @@ function paCrossChecks(pages){
   const facts = { officersListed:people.length, declined:declined.length, toAction, stated:statedVals, actionTypes:[...acts.keys()], effectivePay:[...pays.keys()],
     fileConflicts:issues.files, agency:[...new Set(pages.map(p => cleanAgency(p.read?.doc?.agency)).filter(Boolean))].slice(0, 3),
     reference:[...new Set(pages.map(p => p.read?.doc?.reference).filter(r => r && /^PSPO/i.test(String(r).replace(/\s/g, ""))))].slice(0, 3) };
-  return { lines:L, issues, facts };
+  return { lines:L, issues, facts, doubt:[...doubt].sort((a, b) => a - b) };
 }
 const cleanAgency = v => String(v || "").trim().replace(/^external\s*\((.*)\)$/i, "$1").replace(/^external\s*[-:]\s*/i, "").trim();
 
@@ -202,7 +235,9 @@ const PA_REVIEW_INSTRUCTIONS = `You are an experienced officer of the Public Ser
 Below are the Hub's own cross-checks (worked out from all the pages - treat them as facts and don't recount), then what was read from each scanned page.
 Summary: always start with the action, the officers to action and the effective pay, exactly as the field says.
 Findings - at most 8, only what matters for keying the action correctly. Look across ALL the documents together:
-- a file number that differs for the same officer (from the cross-checks): a Query - say which documents agree with each other
+- PACK INTEGRITY from the cross-checks (officers only on supporting papers, papers years apart): lead with it - say the pack may hold misfiled papers and that only the authorising documents should be relied on
+- a file number or name that differs for the same officer (from the cross-checks): a Query - say which documents agree with each other. Pages with a difference have been read twice, more closely; if one reading looks like a slip (a digit added or dropped) say so
+- an offline payment form (FC029) in the pack: a double-payment risk - which periods does it pay, and would back pay keyed in Ascender pay them again
 - the number of officers stated against those to action (from the cross-checks): only a point if they disagree
 - the action type: if the documents disagree (e.g. higher duties on one, an allowance backdate on another), say which the authorising documents (PSPO slip, action minute, Secretary's letter) support - it decides which Ascender transaction is keyed. Check the Secretary's approval covers every action type in the pack
 - effective dates or pay periods that differ, and gaps of more than three months between the event and the effective pay: say what may need back-paying or recovering
@@ -327,7 +362,17 @@ async function trialPack(file){
     const fbPages = todo.filter(p => p.type === "Feedback Sheet"), rest = todo.filter(p => p.read && p.type !== "Feedback Sheet" && p.type !== "Blank or back of page");
     run.FeedbackPages = fbPages.map(p => p.n).join(", ");
     run.ReadData = JSON.stringify(rest.map(p => ({ page:p.n, type:p.type, read:compact(p.read?.doc) || {} }))).slice(0, 60000);
-    const cross = paCrossChecks(rest);
+    let cross = paCrossChecks(rest);
+    // a second, closer look at pages where file numbers or names differ - many differences are misreads
+    const again = rest.filter(p => cross.doubt.includes(p.n)).slice(0, 6);
+    if (again.length){
+      prog(`reading ${again.length} page(s) again, more closely (file numbers or names differ)…`);
+      await pool(again, 2, async p => { try { const f = await patient(() => callReader(p, true, paHow())); if (f && f.doc){ p.read = f; p.second = true; } } catch {} });
+      cross = paCrossChecks(rest);
+      cross.lines.unshift(`(${again.length} page(s) read a second time, more closely, because file numbers or names differed: ${pgList(again.map(p => p.n))}. The differences below remain after that.)`);
+      run.ReadData = JSON.stringify(rest.map(p => ({ page:p.n, type:p.type, second:p.second || undefined, read:compact(p.read?.doc) || {} }))).slice(0, 60000);
+      run.PageTypes = pages.map(p => `p${p.n} ${p.blank ? "blank" : p.type}${p.second ? " (read twice)" : ""}${p.err ? ` (not read: ${p.err})` : ""}`).join("\n");
+    }
     run.Agency = cross.facts.agency[0] || ""; run.PspoRef = cross.facts.reference[0] || ""; run.ActionType = cross.facts.actionTypes[0] || "";
     // 2. the review - without the Feedback Sheet
     prog("reviewing the pack (the Feedback Sheet set aside)…");
