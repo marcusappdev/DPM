@@ -103,8 +103,10 @@ a.pgref{font-weight:650;text-decoration:underline dotted;cursor:pointer}
 .cv .ct th{background:#eee}.cv .ct td:first-child{width:18px;text-align:right}.cv .ct tr{break-inside:avoid}
 .cv .none{color:#444;font-style:italic;margin:2px 0}.cv .pre{white-space:pre-wrap}
 .cv .sign{display:flex;gap:30px;margin-top:22px}.cv .sign div{flex:1}.cv .sign span{display:inline-block;border-bottom:1px solid #000;width:45%;margin:0 6px;height:14px}.cv .sign span.d{width:18%}
-.cv.fb .fbl{margin:4px 0 0 18px;padding:0}.cv.fb .fbl li{margin:2px 0}.cv.fb .ct td .note{color:#444;font-size:8pt}
-.cv .fbsign{gap:20px;margin-top:26px}.cv .fbsign div{font-size:9pt}.cv .fbsign span{width:90%;display:block;margin:18px 0 2px}.cv .fbsign span.d{width:50%;display:inline-block;margin:10px 0 0 6px}
+.cv.fb{font-size:11pt}.cv.fb .org{font-size:11pt}.cv.fb h1{font-size:17pt}.cv.fb h2{font-size:12pt}.cv.fb .st{font-size:11pt}
+.cv.fb .ct{font-size:10pt}.cv.fb .kv th{width:150px;font-size:10pt;text-transform:none;letter-spacing:0}.cv.fb .kv td{font-size:11pt}.cv.fb .ct th{font-size:10pt;text-transform:none;letter-spacing:0;color:#000}.cv.fb .foot{font-size:9pt}
+.cv.fb .fbl{margin:4px 0 0 20px;padding:0}.cv.fb .fbl li{margin:3px 0}.cv.fb .ct td .note{color:#444;font-size:9pt}
+.cv .fbsign{gap:20px;margin-top:26px}.cv .fbsign div{font-size:10pt}.cv .fbsign span{width:90%;display:block;margin:18px 0 2px}.cv .fbsign span.d{width:50%;display:inline-block;margin:10px 0 0 6px}
 .cv .fbsign .stamp{border:1px dashed #999;height:46px;width:90px;margin-top:8px;color:#999;font-size:7pt;text-align:center;line-height:46px}
 .cv .foot{margin-top:14px;font-size:8pt;color:#444;border-top:1px solid #999;padding-top:4px}
 @media print{
@@ -196,8 +198,8 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
 
 <script src="shared/dpm-config.js?v=20261122c"></script>
 <script src="shared/dpm-core.js?v=20261125a"></script>
-<script src="shared/dpm-trial.js?v=20261205a"></script>
-<script src="shared/dpm-personnel.js?v=20261205a"></script>
+<script src="shared/dpm-trial.js?v=20261205b"></script>
+<script src="shared/dpm-personnel.js?v=20261205b"></script>
 <script>
 /* =====================================================================
    DPM Document Management Hub  v1.0
@@ -1040,7 +1042,7 @@ function checksHtml(checks){
 function actionNote(nErr, own){
   const s = ed.b.BatchStatus || "Draft";
   if (!canEnter()) return "Read only for your role.";
-  if (s === "Draft" && quietChecks()) return "Start with the Batch Control Form. Save as draft at any time.";
+  if (s === "Draft" && quietChecks()) return isPA(ed.b) ? "Start with the PSPO slip and the officers. Save as draft at any time." : "Start with the Batch Control Form. Save as draft at any time.";
   if (s === "Draft") return nErr ? "Save as draft while you enter. It can be submitted once it has no errors, or a Checker can reject it." : "Ready to submit for checking.";
   if (s === "Submitted for check") return canCheck() ? (own ? "You entered this batch - another Checker must accept it." : nErr ? "Errors found - reject the batch and return it to the agency." : "All checks pass - accept or reject.") : "Waiting for a Checker.";
   if (s === "Superseded") return "Superseded - a repeated copy kept for the record; not counted in totals or duplicate checks.";
