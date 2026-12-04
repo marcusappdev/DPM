@@ -98,22 +98,125 @@ function fbSchema(){
 const FB_INSTRUCTIONS = `This page should be the checker's typed FEEDBACK SHEET for a pack of personnel actions. Read it completely and exactly as written.
 Dates are written day / month / year (PNG): return YYYY-MM-DD. Copy names as written. Leave empty boxes out.`;
 
-/* ---------------- the review for a personnel-action pack ---------------- */
-const PA_REVIEW_INSTRUCTIONS = `You are an experienced officer of the Public Service Payroll Office (PSPO) at the PNG Department of Personnel Management, checking one pack of personnel actions (new hires, terminations, transfers, higher duties, contract renewals, recategorisations, promotions and similar) before it is actioned in the Ascender payroll system.
-Below is what was read from each scanned page of the pack. List what the checker should query or confirm. Look across ALL the documents together, for example:
-- names, file / employee numbers, designations and effective dates that differ between the agency's letter, the action minute, the Secretary's letter and the forms (a given name and surname swapped is the same person - a Note at most)
-- the number of officers the documents say against the officers actually listed, and rows whose status says they should not be actioned (declined, DO NOT HIRE, withdrawn)
-- an officer listed under one action whose own forms show a different action (e.g. a transfer inside a new-hire pack)
-- forms missing for an officer (termination or separation advice, variation advice, higher duties request), or forms not signed or authorised by the agency head
-- the effective pay or date: not the same across documents, or long after the event (a termination dated a year before the request means pay may need recovering)
-- the PSPO slip's deadline, and the time between the agency's letter, DPM's minute and the deadline
-- the Critical Observations and Delegated Instructions on the PSPO slip: turn each into a point to confirm (e.g. check leave bookings, check the officer isn't already terminated)
-- a request that looks like a repeat of an earlier one, or an action that may already have been done
-- budget or approval conditions in the Secretary's letter or minute, and whether the pack meets them
-Rules: be specific - name the officers, documents and pages. Judge dates against each other, not against today: these packs can be months old. Leave out any point you work through and find is fine - never write "wait" or correct yourself in a point. How the pages were scanned is not a point to raise. Say "check" or "may" where you're not sure; never invent a value that isn't below. At most 12 points, most important first, each under 60 words. If there is nothing to query, return no findings.`;
+/* ---------------- the Hub's own cross-checks (worked out in code, before the review) ----------------
+   Officers are grouped across every page: the same file number, or the same name (words in any order,
+   so a given name and surname swapped is still one person). Then file numbers, counts, action types,
+   effective pay and dates are compared. The review gets these as facts, so it doesn't recount. */
+const DECLINED = /declin|do\s*not\s*hire|withdr[ae]w|not\s+to\s+be|reject|cancel|not\s+approved|not\s+eligible/i;
+const digitsOf = v => String(v ?? "").replace(/\D/g, "");
+const fileSame = (a, b) => { const x = digitsOf(a).replace(/^0+/, ""), y = digitsOf(b).replace(/^0+/, ""); return !!x && x === y; };
+function actionKind(v){
+  const s = String(v || "").toLowerCase();
+  if (!s.trim()) return "";
+  for (const [re, k] of [[/deceas|death|died/, "Termination"], [/abscon|terminat|separat|resign|retire|dismiss/, "Termination"], [/reinstat/, "Reinstatement"], [/transfer/, "Transfer"],
+    [/higher\s*dut|\bhda\b|h\.d\.a/, "Higher duties"], [/allowance|\bdma\b/, "Allowance"], [/recategor/, "Recategorisation"], [/promot/, "Promotion"], [/renew|extension|\bsoc\b|\bstc\b|contract/, "Contract"],
+    [/hire|appoint|recruit|engage|new\s*entr/, "New hire"]]) if (re.test(s)) return k;
+  return s.slice(0, 40);
+}
+const payOf = v => { const m = String(v || "").match(/(\d{1,2})\s*\/\s*(20\d{2})/); return m ? `pay ${Number(m[1])}/${m[2]}` : ""; };
+const isoOf = v => { const m = String(v || "").match(/(20\d{2})-(\d{2})-(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]}` : ""; };
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+const pgList = xs => [...new Set(xs)].sort((a, b) => a - b).map(n => "p" + n).join(", ");
 
-function paReviewText(name, pages){
-  const P = [`PACK: ${name} (${pages.length} page(s) read; page numbers are the pages of the scanned PDF)`, "", "WHAT WAS READ FROM EACH SCANNED PAGE (JSON per page)"];
+function paCrossChecks(pages){
+  // every officer row, with where it came from
+  const rows = [];
+  pages.forEach(p => (p.read?.doc?.officers || []).forEach(o => { if (o && (o.name || o.fileNo)) rows.push({ ...o, page:p.n, type:p.type }); }));
+  // group rows into people (union-find)
+  const up = rows.map((_, i) => i), root = i => up[i] === i ? i : (up[i] = root(up[i]));
+  for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++){
+    const a = rows[i], b = rows[j];
+    if (fileSame(a.fileNo, b.fileNo) || (a.name && b.name && nameMatch(a.name, b.name))) up[root(i)] = root(j);
+  }
+  const groups = new Map(); rows.forEach((r, i) => { const k = root(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  const people = [...groups.values()].map(g => ({ rows:g, name:g.map(r => r.name).filter(Boolean).sort((a, b) => b.length - a.length)[0] || `file ${g[0].fileNo}`,
+    declined:g.some(r => DECLINED.test(`${r.status || ""} ${r.action || ""} ${r.reason || ""}`)) }));
+  const L = [], issues = { files:0, counts:0, actions:0, pay:0, dates:0 };
+
+  // file numbers
+  const fileLines = [];
+  people.forEach(pp => {
+    const byNo = new Map();
+    pp.rows.filter(r => digitsOf(r.fileNo)).forEach(r => { const k = digitsOf(r.fileNo).replace(/^0+/, ""); if (!byNo.has(k)) byNo.set(k, { shown:String(r.fileNo).trim(), pages:[] }); byNo.get(k).pages.push(r.page); });
+    if (byNo.size > 1) fileLines.push(`${pp.name}: ${[...byNo.values()].map(v => `${v.shown} (${pgList(v.pages)})`).join(" vs ")}`);
+  });
+  issues.files = fileLines.length;
+  L.push(fileLines.length ? `FILE NUMBERS THAT DIFFER for the same officer (${fileLines.length}):` : "File numbers: each officer has one file number wherever it appears.");
+  fileLines.slice(0, 15).forEach(x => L.push(`- ${x}`)); if (fileLines.length > 15) L.push(`- ... and ${fileLines.length - 15} more`);
+
+  // counts
+  const stated = pages.filter(p => num(p.read?.doc?.officersStated) > 0).map(p => ({ n:num(p.read.doc.officersStated), page:p.n, type:p.type }));
+  const declined = people.filter(pp => pp.declined), toAction = people.length - declined.length;
+  const statedVals = [...new Set(stated.map(s => s.n))];
+  if (statedVals.length > 1 || (statedVals.length === 1 && statedVals[0] !== toAction && statedVals[0] !== people.length)) issues.counts = 1;
+  L.push(`OFFICERS: ${people.length} different officer(s) named across the pack${declined.length ? `, of whom ${declined.length} marked declined / not to be actioned (${declined.slice(0, 8).map(d => d.name).join("; ")}${declined.length > 8 ? "; ..." : ""})` : ""} -> ${toAction} to action.`);
+  L.push(stated.length ? `Number of officers the documents SAY: ${stated.map(s => `${s.n} (p${s.page} ${s.type})`).join("; ")}${issues.counts ? "  <- does not agree" : ""}` : "No document states a number of officers.");
+  if (people.length <= 12) L.push(`Officers found: ${people.map(pp => `${pp.name}${pp.rows.find(r => r.fileNo)?.fileNo ? ` [${pp.rows.find(r => r.fileNo).fileNo}]` : ""} (${pgList(pp.rows.map(r => r.page))})`).join("; ")}`);
+
+  // action types - for the pack, and for each officer
+  const acts = new Map();
+  pages.forEach(p => { const k = actionKind(p.read?.doc?.actionType); if (k){ if (!acts.has(k)) acts.set(k, []); acts.get(k).push(`p${p.n} ${p.type}`); } });
+  const offActs = people.map(pp => ({ pp, kinds:[...new Set(pp.rows.map(r => actionKind(r.action)).filter(Boolean))] })).filter(x => x.kinds.length > 1);
+  issues.actions = (acts.size > 1 ? 1 : 0) + offActs.length;
+  L.push(acts.size ? `ACTION TYPE by document: ${[...acts].map(([k, v]) => `${k} (${v.join(", ")})`).join("; ")}${acts.size > 1 ? "  <- more than one" : ""}` : "No action type stated.");
+  offActs.slice(0, 8).forEach(x => L.push(`- ${x.pp.name}: ${x.kinds.join(" vs ")} on different documents`));
+
+  // effective pay
+  const pays = new Map();
+  pages.forEach(p => { const k = payOf(p.read?.doc?.effectivePay); if (k){ if (!pays.has(k)) pays.set(k, []); pays.get(k).push(p.n); } });
+  issues.pay = pays.size > 1 ? 1 : 0;
+  L.push(pays.size ? `EFFECTIVE PAY: ${[...pays].map(([k, v]) => `${k} (${pgList(v)})`).join("; ")}${pays.size > 1 ? "  <- more than one" : ""}` : "No effective pay period stated.");
+
+  // effective dates: per officer, and across the pack's documents
+  const dateLines = [];
+  people.forEach(pp => {
+    const ds = pp.rows.map(r => ({ d:isoOf(r.effectiveDate), page:r.page })).filter(x => x.d).sort((a, b) => a.d.localeCompare(b.d));
+    if (ds.length > 1 && ds[0].d !== ds.at(-1).d){ const gap = daysBetween(ds[0].d, ds.at(-1).d); dateLines.push(`${pp.name}: ${[...new Set(ds.map(x => `${x.d} (p${x.page})`))].join(" vs ")}${gap > 92 ? ` - ${gap} days apart` : ""}`); }
+  });
+  const docDates = pages.map(p => ({ d:isoOf(p.read?.doc?.effectiveDate), page:p.n })).filter(x => x.d).sort((a, b) => a.d.localeCompare(b.d));
+  const docDates2 = [...new Set(docDates.map(x => x.d))];
+  if (docDates2.length > 1) dateLines.push(`documents: ${docDates.map(x => `${x.d} (p${x.page})`).join(" vs ")} - ${daysBetween(docDates[0].d, docDates.at(-1).d)} days from first to last`);
+  issues.dates = dateLines.length;
+  if (dateLines.length){ L.push(`EFFECTIVE DATES THAT DIFFER (${dateLines.length}):`); dateLines.slice(0, 10).forEach(x => L.push(`- ${x}`)); }
+  else L.push("Effective dates: no differences found.");
+
+  const facts = { officersListed:people.length, declined:declined.length, toAction, stated:statedVals, actionTypes:[...acts.keys()], effectivePay:[...pays.keys()],
+    fileConflicts:issues.files, agency:[...new Set(pages.map(p => cleanAgency(p.read?.doc?.agency)).filter(Boolean))].slice(0, 3),
+    reference:[...new Set(pages.map(p => p.read?.doc?.reference).filter(r => r && /^PSPO/i.test(String(r).replace(/\s/g, ""))))].slice(0, 3) };
+  return { lines:L, issues, facts };
+}
+const cleanAgency = v => String(v || "").trim().replace(/^external\s*\((.*)\)$/i, "$1").replace(/^external\s*[-:]\s*/i, "").trim();
+
+/* ---------------- the review for a personnel-action pack ---------------- */
+function paReviewSchema(){
+  return { type:"object", required:["summary","findings"], properties:{
+    summary:{ type:"string", description:"ALWAYS start: 'Action: <action>; officers to action: <number and who, if few>; effective pay: <pay N/YYYY or 'not stated'>.' Then at most one sentence on the pack overall." },
+    findings:{ type:"array", maxItems:8, description:"the points to query or check, most important first",
+      items:{ type:"object", required:["severity","point"], properties:{
+        severity:{ type:"string", enum:["Query","Check","Note"], description:"Query = must be resolved with the agency or DPM before keying in Ascender; Check = the checker should look at it; Note = for information" },
+        point:{ type:"string", description:"one or two plain sentences, naming the officer, the documents and what differs" },
+        documents:{ type:"string", description:"the documents and pages it comes from, e.g. 'PSPO slip p2; Variation Advice p7'" } } } },
+    confirm:{ type:"array", maxItems:6, items:{ type:"string" }, description:"things the checker must CONFIRM outside the pack (in Ascender, the establishment, or with the agency) before keying - not problems found in the documents" } } };
+}
+const PA_REVIEW_INSTRUCTIONS = `You are an experienced officer of the Public Service Payroll Office (PSPO) at the PNG Department of Personnel Management, checking one pack of personnel actions (new hires, terminations, transfers, higher duties, allowances, contract renewals, recategorisations, promotions and similar) BEFORE it is actioned in the Ascender payroll system.
+Below are the Hub's own cross-checks (worked out from all the pages - treat them as facts and don't recount), then what was read from each scanned page.
+Summary: always start with the action, the officers to action and the effective pay, exactly as the field says.
+Findings - at most 8, only what matters for keying the action correctly. Look across ALL the documents together:
+- a file number that differs for the same officer (from the cross-checks): a Query - say which documents agree with each other
+- the number of officers stated against those to action (from the cross-checks): only a point if they disagree
+- the action type: if the documents disagree (e.g. higher duties on one, an allowance backdate on another), say which the authorising documents (PSPO slip, action minute, Secretary's letter) support - it decides which Ascender transaction is keyed. Check the Secretary's approval covers every action type in the pack
+- effective dates or pay periods that differ, and gaps of more than three months between the event and the effective pay: say what may need back-paying or recovering
+- a RETRO cut-off: name the cut-off date, the period that would stay unpaid, and whether an offline payment is directed
+- an earlier separation, termination or the same request already in the pack for an officer: a possible duplicate or an action already done
+- allowances or conditions starting in a different pay than the main action, and conditions in the Secretary's letter or minute (budget, 'subject to')
+- forms missing for an officer, or not signed by the agency head or delegate
+- pages that belong to another officer or pack: a Note
+- the Critical Observations and Delegated Instructions on the PSPO slip that point to a problem in the documents
+Confirm - at most 6 short items the checker must confirm OUTSIDE the pack before keying, e.g. the position is vacant and funded; the officer isn't already on (or already off) the payroll; leave bookings (SUSWP, LWOP) to reverse; that an offline payment has been arranged; the reason, if the pack is past the deadline on the PSPO slip. Only items that apply to this pack.
+Rules: be specific - name officers, documents and pages. Judge dates against each other, not against today: packs can be months old. Leave out anything you work through and find is fine, and don't repeat a point. How the pages were scanned is not a point. Never invent a value that isn't below. Each finding under 50 words.`;
+
+function paReviewText(name, pages, cross){
+  const P = [`PACK: ${name} (${pages.length} page(s) read; page numbers are the pages of the scanned PDF)`, "", "THE HUB'S OWN CROSS-CHECKS (facts, worked out from every page)", ...cross.lines, "", "WHAT WAS READ FROM EACH SCANNED PAGE (JSON per page)"];
   pages.forEach(p => P.push(`Page ${p.n} - ${p.type}: ${JSON.stringify(compact({ ...(p.read?.doc || {}), unclear:p.read?.unclear }) || {})}`));
   P.push("", `Agencies the Hub knows (other names after =): ${S.agencies.map(a => [a.Title, ...lines(a.Aliases).filter(x => x.length <= 45 && !/batch/i.test(x))].join(" = ")).join("; ")}`);
   return P.join("\n");
@@ -123,47 +226,40 @@ function paReviewText(name, pages){
 function cmpSchema(){
   return { type:"object", required:["checkerPoints","hubExtras"], properties:{
     summary:{ type:"string", description:"one sentence: how the Hub's review compares with the checker's feedback" },
-    checkerPoints:{ type:"array", maxItems:20, description:"the checker's points: every Issue, Note and Recommendation, and every action that was NOT simply done as requested (not actioned, returned, rejected, delayed, already done, duplicate, part only). Plain completed actions are not points.",
-      items:{ type:"object", required:["point","hub"], properties:{
+    checkerPoints:{ type:"array", maxItems:20, description:"the checker's points - see the instructions for what counts",
+      items:{ type:"object", required:["point","kind","hub"], properties:{
         point:{ type:"string", description:"the checker's point in a short sentence" },
-        kind:{ type:"string", enum:["Issue","Note","Recommendation","Action"] },
-        hub:{ type:"string", enum:["Caught","Partly","Missed"], description:"Caught = a Hub point raises the same concern; Partly = a Hub point comes close but misses what matters; Missed = no Hub point covers it" },
-        hubPoint:{ type:["integer","null"], description:"the number of the matching Hub point" },
-        lesson:{ type:"string", description:"for Partly or Missed: what the Hub would have needed - something it should read, or look for in the review" } } } },
-    hubExtras:{ type:"array", maxItems:12, description:"every Hub point that matches none of the checker's points",
+        kind:{ type:"string", enum:["Issue","Note","Recommendation","Action","Outcome"], description:"Outcome = something the checker could only know from outside the pack or after processing (a delay reason, a confirmation made in Ascender or the establishment); everything else is found in the documents" },
+        hub:{ type:"string", enum:["Caught","Partly","Missed"], description:"Caught = a Hub finding, Confirm item or the summary covers the same concern; Partly = close but misses what matters; Missed = nothing covers it" },
+        hubPoint:{ type:["integer","null"], description:"the number of the matching Hub item" },
+        lesson:{ type:"string", description:"for Partly or Missed: what the Hub would have needed" } } } },
+    hubExtras:{ type:"array", maxItems:10, description:"every Hub FINDING (not Confirm items) that matches none of the checker's points",
       items:{ type:"object", required:["hubPoint","verdict"], properties:{
         hubPoint:{ type:"integer" },
-        verdict:{ type:"string", enum:["Useful","Noise","Unsure"], description:"Useful = a fair point a checker should look at, even though this checker didn't write it down; Noise = wrong, trivial or a misreading; Unsure = can't tell from what is here" },
-        why:{ type:"string" } } } },
+        verdict:{ type:"string", enum:["Useful","Minor","Noise","Unsure"], description:"Useful = a real problem shown in the documents that would change what is keyed in Ascender or needs the agency before keying; Minor = true but would not change what is keyed (wording, presentation, an already-explained difference, a point the authorising documents settle); Noise = wrong, a misreading, or a repeat; Unsure = can't tell from what is here" },
+        why:{ type:"string", description:"a few words" } } } },
     facts: obj({
       agency:{ type:"string", enum:["Same","Different","Not stated"], description:"the agency the Hub read against the Feedback Sheet" },
       actionType:{ type:"string", enum:["Same","Different","Not stated"] },
-      officersChecker:sN("officers the Feedback Sheet says were actioned"), officersHub:sN("officers the Hub found in the pack to be actioned"),
+      officersChecker:sN("officers the Feedback Sheet says were actioned"), officersHub:sN("officers the Hub says are to be actioned"),
       effectivePay:{ type:"string", enum:["Same","Different","Not stated"] },
       note:sS("any fact that differs, in a few words") }),
-    lessons:{ type:"array", maxItems:3, items:{ type:"string" }, description:"up to 3 concrete changes that would make the Hub's review closer to the checker's - to its reading or its review instructions" } } };
+    lessons:{ type:"array", maxItems:3, items:{ type:"string" }, description:"up to 3 concrete changes to what the Hub reads or how it reviews, that would apply in normal use - when the Hub reviews a pack BEFORE any checker has seen it" } } };
 }
-const CMP_INSTRUCTIONS = `You are testing the DPM Document Management Hub. For one pack of personnel actions, below are (1) the checker's own Feedback Sheet, written by a DPM officer after checking the pack by hand - this is the answer - and (2) the Hub's review of the same pack, made WITHOUT seeing the Feedback Sheet, with the main facts the Hub read.
-Compare them fairly:
-- List the checker's points (see the field description) and say for each whether a Hub point caught it. Different words for the same concern count as Caught.
-- List every Hub point that matches none of the checker's points and judge it. A checker often writes down only what went wrong, so a sound extra point is Useful, not Noise.
-- Compare the main facts.
-- Give up to 3 lessons: concrete changes to what the Hub reads or how it reviews.
-Be brief. Use only what is below.`;
+const CMP_INSTRUCTIONS = `You are testing the DPM Document Management Hub. For one pack of personnel actions, below are (1) the checker's own Feedback Sheet, written by a DPM officer after checking the pack by hand, and (2) the Hub's review of the same pack, made WITHOUT seeing the Feedback Sheet: its summary, its numbered findings and its Confirm items.
+In normal use the Hub reviews a pack BEFORE the checker - so never suggest the Hub should compare itself with a Feedback Sheet, or check whether its points were already resolved by the checker.
+The checker's points: every Issue, Note and Recommendation, and every action that was NOT done as requested (not actioned, returned, rejected, part only, delayed, duplicate). A plain completed action ('actioned', 'processed', 'ready for next pay', 'effective pay 17/2026') is NOT a point - leave it out. Mark a point Outcome when it could only be known from outside the pack or after processing.
+For each point: Caught, Partly or Missed. Different words for the same concern count as Caught; a Confirm item that asks the checker to confirm the same thing counts as Caught.
+Then judge every Hub finding that matches no checker point - strictly: Useful only if it is a real problem in the documents that changes what is keyed or needs the agency. A checker usually writes down only what went wrong, so a Useful extra is possible - but most extras should be Minor unless they meet that test.
+Compare the main facts, then give up to 3 lessons. Be brief; use only what is below.`;
 
-function hubFacts(pages){
-  const take = k => [...new Set(pages.map(p => p.read?.doc?.[k]).filter(Boolean).map(String))];
-  const offs = new Map();
-  pages.forEach(p => (p.read?.doc?.officers || []).forEach(o => { const k = empKey(o.fileNo) || norm(o.name); if (k && !offs.has(k)) offs.set(k, o); }));
-  return { agency:take("agency"), reference:take("reference"), actionType:take("actionType"), effectivePay:take("effectivePay"), deadline:take("deadline"),
-    officersStated:take("officersStated"), officersListed:[...offs.values()].map(o => [o.fileNo, o.name, o.action, o.status].filter(Boolean).join(" | ")) };
-}
-function cmpText(fb, review, facts){
+function cmpText(fb, review, cross){
   const P = ["(1) THE CHECKER'S FEEDBACK SHEET", JSON.stringify(compact(fb) || {}), "", "(2) THE HUB'S REVIEW"];
   if (review.summary) P.push(`Summary: ${review.summary}`);
-  review.findings.forEach((f, i) => P.push(`Hub point ${i + 1}. [${f.severity}] ${f.point}${f.documents ? ` (${f.documents})` : ""}`));
-  if (!review.findings.length) P.push("No points raised.");
-  P.push("", "MAIN FACTS THE HUB READ", JSON.stringify(compact(facts) || {}));
+  review.findings.forEach((f, i) => P.push(`Hub item ${i + 1}. [${f.severity}] ${f.point}${f.documents ? ` (${f.documents})` : ""}`));
+  if (!review.findings.length) P.push("No findings.");
+  (review.confirm || []).forEach((c, i) => P.push(`Hub item ${review.findings.length + i + 1}. [Confirm] ${c}`));
+  P.push("", "THE HUB'S CROSS-CHECKS", ...cross.lines);
   return P.join("\n");
 }
 
@@ -231,12 +327,12 @@ async function trialPack(file){
     const fbPages = todo.filter(p => p.type === "Feedback Sheet"), rest = todo.filter(p => p.read && p.type !== "Feedback Sheet" && p.type !== "Blank or back of page");
     run.FeedbackPages = fbPages.map(p => p.n).join(", ");
     run.ReadData = JSON.stringify(rest.map(p => ({ page:p.n, type:p.type, read:compact(p.read?.doc) || {} }))).slice(0, 60000);
-    const facts = hubFacts(rest);
-    run.Agency = facts.agency[0] || ""; run.PspoRef = facts.reference.find(r => /^PSPO/i.test(r.replace(/\s/g, ""))) || ""; run.ActionType = facts.actionType[0] || "";
+    const cross = paCrossChecks(rest);
+    run.Agency = cross.facts.agency[0] || ""; run.PspoRef = cross.facts.reference[0] || ""; run.ActionType = cross.facts.actionTypes[0] || "";
     // 2. the review - without the Feedback Sheet
     prog("reviewing the pack (the Feedback Sheet set aside)…");
-    const rv = await patient(() => trialText(paReviewText(file.name, rest), PA_REVIEW_INSTRUCTIONS, reviewSchema()));
-    const review = { summary:rv.summary || "", findings:(rv.findings || []).filter(x => x && x.point).slice(0, 12) };
+    const rv = await patient(() => trialText(paReviewText(file.name, rest, cross), PA_REVIEW_INSTRUCTIONS, paReviewSchema()));
+    const review = { summary:rv.summary || "", findings:(rv.findings || []).filter(x => x && x.point).slice(0, 8), confirm:(rv.confirm || []).filter(Boolean).slice(0, 6), cross:cross.lines, issues:cross.issues };
     run.ReviewFindings = JSON.stringify(review);
     if (!fbPages.length){ run.RunStatus = "No Feedback Sheet found"; return run; }
     // 3. the checker's answer
@@ -249,13 +345,16 @@ async function trialPack(file){
     }
     delete fb.isFeedbackSheet;
     run.FeedbackRead = JSON.stringify(compact(fb) || {});
-    if (!run.Agency && fb.agency) run.Agency = fb.agency;
+    if (!run.Agency && fb.agency) run.Agency = cleanAgency(fb.agency);
     if (!run.ActionType && fb.typeOfTransaction) run.ActionType = fb.typeOfTransaction;
     // 4. compare
     prog("comparing the review with the Feedback Sheet…");
-    const c = await patient(() => trialText(cmpText(fb, review, facts), CMP_INSTRUCTIONS, cmpSchema()));
+    const c = await patient(() => trialText(cmpText(fb, review, cross), CMP_INSTRUCTIONS, cmpSchema()));
+    // Confirm items are a checklist, never extras; Outcome points (only knowable outside the pack) stay out of the catch rate
+    const nF = review.findings.length;
+    c.hubExtras = (c.hubExtras || []).filter(x => num(x.hubPoint) >= 1 && num(x.hubPoint) <= nF);
     run.Comparison = JSON.stringify(c);
-    const pts = c.checkerPoints || [], ex = c.hubExtras || [];
+    const pts = (c.checkerPoints || []).filter(x => x.kind !== "Outcome"), ex = c.hubExtras;
     Object.assign(run, { CheckerPoints:pts.length, Caught:pts.filter(x => x.hub === "Caught").length, Partly:pts.filter(x => x.hub === "Partly").length, Missed:pts.filter(x => x.hub === "Missed").length,
       ExtraUseful:ex.filter(x => x.verdict === "Useful").length, ExtraNoise:ex.filter(x => x.verdict === "Noise").length });
     run.RunStatus = "Done";
@@ -303,13 +402,14 @@ async function trialLessons(){
   const P = [];
   done.forEach(r => { const c = parse(r.Comparison) || {}, rv = parse(r.ReviewFindings) || { findings:[] };
     P.push(`PACK ${r.Title} - ${r.ActionType || ""} - ${r.Agency || ""}`);
-    (c.checkerPoints || []).filter(x => x.hub !== "Caught").forEach(x => P.push(`- ${x.hub}: ${x.point}${x.lesson ? ` -> lesson: ${x.lesson}` : ""}`));
-    (c.hubExtras || []).filter(x => x.verdict === "Noise").forEach(x => P.push(`- Hub noise: ${rv.findings[x.hubPoint - 1]?.point || ""}${x.why ? ` (${x.why})` : ""}`));
+    (c.checkerPoints || []).filter(x => x.hub !== "Caught" && x.kind !== "Outcome").forEach(x => P.push(`- ${x.hub}: ${x.point}${x.lesson ? ` -> lesson: ${x.lesson}` : ""}`));
+    (c.hubExtras || []).filter(x => x.verdict === "Noise" || x.verdict === "Minor").forEach(x => P.push(`- Hub ${x.verdict.toLowerCase()}: ${rv.findings[x.hubPoint - 1]?.point || ""}${x.why ? ` (${x.why})` : ""}`));
+    Object.entries(c.judged || {}).forEach(([n, v]) => P.push(`- Judged ${v.toUpperCase()} by a DPM reviewer: ${rv.findings[n - 1]?.point || ""}`));
     (c.lessons || []).forEach(l => P.push(`- Suggested: ${l}`)); P.push(""); });
   TRIAL.lessonsBusy = true; render();
   try {
     const f = await patient(() => trialText(P.join("\n").slice(0, 140000),
-      `These are the results of testing the DPM Hub's review of personnel-action packs against the Feedback Sheets DPM's own checkers wrote for the same packs: what the Hub missed, where it was noise, and the lessons suggested for each pack. Group them into at most 12 lessons, the ones that affect the most packs first. Each lesson is one concrete change, with the area it belongs to, how many packs it affects and a short example.`,
+      `These are the results of testing the DPM Hub's review of personnel-action packs against the Feedback Sheets DPM's own checkers wrote for the same packs: what the Hub missed, where it was noise, and the lessons suggested for each pack. In normal use the Hub reviews a pack BEFORE any checker sees it, so leave out any lesson about comparing with a Feedback Sheet or about issues already resolved by the checker. Points a DPM reviewer judged REAL or NOT REAL weigh most. Group them into at most 12 lessons, the ones that affect the most packs first. Each lesson is one concrete change, with the area it belongs to, how many packs it affects and a short example.`,
       { type:"object", required:["lessons"], properties:{ summary:{ type:"string", description:"two sentences on what the trial shows overall" },
         lessons:{ type:"array", maxItems:12, items:{ type:"object", required:["lesson","area"], properties:{ lesson:{ type:"string" },
           area:{ type:"string", enum:["Review instructions","Reading the pages","Automatic checks","Scanning","DPM process"] }, packs:{ type:["integer","null"] }, example:{ type:"string" } } } } } }));
@@ -337,6 +437,9 @@ function viewTrial(){
   if (!TRIAL.runs){ loadTrialRuns(); return `<div class="empty">Loading the trial runs…</div>`; }
   const runs = [...TRIAL.runs].sort((a, b) => String(b.RunOn || "").localeCompare(String(a.RunOn || ""))), done = runs.filter(r => r.RunStatus === "Done");
   const t = k => done.reduce((a, r) => a + num(r[k]), 0);
+  const cmps = done.map(r => parse(r.Comparison) || {}), minor = cmps.reduce((a, c) => a + (c.hubExtras || []).filter(x => x.verdict === "Minor").length, 0);
+  const outcomes = cmps.reduce((a, c) => a + (c.checkerPoints || []).filter(x => x.kind === "Outcome").length, 0);
+  const judged = cmps.flatMap(c => Object.values(c.judged || {})), real = judged.filter(v => v === "Real").length;
   const pts = t("CheckerPoints"), rate = pts ? Math.round((t("Caught") + t("Partly") / 2) / pts * 100) : null;
   const cost = runs.reduce((a, r) => a + num(r.CostUsd), 0), pages = runs.reduce((a, r) => a + num(r.Pages), 0), blanks = runs.reduce((a, r) => a + num(r.BlankPages), 0);
   const chosen = TRIAL.files, newOnes = chosen.filter(f => TRIAL.rerun || !trialDone(f)), mb = newOnes.reduce((a, f) => a + f.size, 0) / 1e6;
@@ -365,8 +468,8 @@ function viewTrial(){
     </div>
     <div class="grid kpis dash" style="margin-top:14px">
       <div class="card kpi k-b"><div class="l">Packs compared</div><div class="v">${done.length}</div><div class="s">${runs.length - done.length} other (no sheet found or error)</div></div>
-      <div class="card kpi k-a"><div class="l">Checker's points caught</div><div class="v">${rate == null ? "-" : rate + "%"}</div><div class="s">${t("Caught")} caught · ${t("Partly")} partly · ${t("Missed")} missed of ${pts}</div></div>
-      <div class="card kpi k-h"><div class="l">Extra points from the Hub</div><div class="v">${t("ExtraUseful") + t("ExtraNoise")}</div><div class="s">${t("ExtraUseful")} useful · ${t("ExtraNoise")} noise</div></div>
+      <div class="card kpi k-a"><div class="l">Checker's points caught</div><div class="v">${rate == null ? "-" : rate + "%"}</div><div class="s">${t("Caught")} caught · ${t("Partly")} partly · ${t("Missed")} missed of ${pts}${outcomes ? ` · ${outcomes} outcome note(s) not counted` : ""}</div></div>
+      <div class="card kpi k-h"><div class="l">Extra points from the Hub</div><div class="v">${t("ExtraUseful") + minor + t("ExtraNoise")}</div><div class="s">${t("ExtraUseful")} useful · ${minor} minor · ${t("ExtraNoise")} noise${judged.length ? `<br>You judged ${judged.length}: <b>${real} real</b> · ${judged.length - real} not real` : ""}</div></div>
       <div class="card kpi k-s"><div class="l">Estimated cost</div><div class="v sm">${usd(cost)}</div><div class="s">${runs.length ? usd(cost / runs.length) + " a pack · " : ""}${pages} pages, ${blanks} blank skipped</div></div>
     </div>
     <div class="card" style="margin-top:14px"><h3>Lessons</h3>
@@ -384,20 +487,32 @@ function viewTrial(){
     <p class="count">${runs.length} pack(s) · click a pack for the details</p>`;
 }
 function trialDetail(r){
-  const c = parse(r.Comparison) || {}, rv = parse(r.ReviewFindings) || { findings:[] }, fb = parse(r.FeedbackRead) || {}, fx = c.facts || {};
-  const cls = { Caught:"n", Partly:"w", Missed:"e", Useful:"n", Noise:"e", Unsure:"w" };
+  const c = parse(r.Comparison) || {}, rv = parse(r.ReviewFindings) || { findings:[] }, fb = parse(r.FeedbackRead) || {}, fx = c.facts || {}, jd = c.judged || {};
+  const cls = { Caught:"n", Partly:"w", Missed:"e", Useful:"n", Minor:"w", Noise:"e", Unsure:"w" }, key = esc(r.id || r.FileKey);
+  const nF = rv.findings.length;
   return `<div style="padding:6px 4px">
     ${r.ErrorText ? `<div class="banner err">${esc(r.ErrorText)}</div>` : ""}
     ${c.summary ? `<p><b>${esc(c.summary)}</b></p>` : ""}
     <div class="grid two">
-      <div><h3>The checker's points</h3><ul class="chk">${(c.checkerPoints || []).map(x => `<li class="${cls[x.hub] || "w"}"><span class="tag">${esc(x.hub)}</span><span>${esc(x.point)}${x.hubPoint ? ` <span class="note">(Hub point ${x.hubPoint})</span>` : ""}${x.lesson ? `<div class="docref">Lesson: ${esc(x.lesson)}</div>` : ""}</span></li>`).join("") || `<li><span class="note">${r.RunStatus === "Done" ? "The Feedback Sheet raises nothing beyond the actions done." : "Not compared."}</span></li>`}</ul>
+      <div><h3>The checker's points</h3><ul class="chk">${(c.checkerPoints || []).map(x => `<li class="${x.kind === "Outcome" ? "w" : cls[x.hub] || "w"}"><span class="tag">${x.kind === "Outcome" ? "Outcome · not counted" : esc(x.hub)}</span><span>${esc(x.point)}${x.hubPoint ? ` <span class="note">(Hub item ${x.hubPoint})</span>` : ""}${x.lesson ? `<div class="docref">Lesson: ${esc(x.lesson)}</div>` : ""}</span></li>`).join("") || `<li><span class="note">${r.RunStatus === "Done" ? "The Feedback Sheet raises nothing beyond the actions done." : "Not compared."}</span></li>`}</ul>
         ${(fb.issues || []).length || (fb.notes || []).length ? `<p class="note" style="margin-top:8px">Feedback Sheet${r.FeedbackPages ? ` (page ${esc(r.FeedbackPages)})` : ""} - issues: ${esc((fb.issues || []).join("; ") || "none")} · notes: ${esc((fb.notes || []).join("; ") || "none")}</p>` : ""}</div>
-      <div><h3>The Hub's review</h3>${rv.summary ? `<p class="note">${esc(rv.summary)}</p>` : ""}<ul class="chk">${rv.findings.map((f, i) => { const ex = (c.hubExtras || []).find(x => x.hubPoint === i + 1), hit = (c.checkerPoints || []).some(x => x.hubPoint === i + 1 && x.hub !== "Missed");
-          return `<li class="${ex ? cls[ex.verdict] : hit ? "n" : "w"}"><span class="tag">${i + 1} · ${ex ? esc(ex.verdict) : hit ? "matched" : esc(f.severity)}</span><span>${esc(f.point)}${f.documents ? `<div class="docref">${esc(f.documents)}</div>` : ""}${ex?.why ? `<div class="docref">${esc(ex.why)}</div>` : ""}</span></li>`; }).join("") || `<li><span class="note">No points raised.</span></li>`}</ul></div>
+      <div><h3>The Hub's review</h3>${rv.summary ? `<p class="note">${esc(rv.summary)}</p>` : ""}
+        <ul class="chk">${rv.findings.map((f, i) => { const n = i + 1, ex = (c.hubExtras || []).find(x => x.hubPoint === n), hit = (c.checkerPoints || []).some(x => x.hubPoint === n && x.hub !== "Missed"), j = jd[n];
+          return `<li class="${ex ? cls[ex.verdict] : hit ? "n" : "w"}"><span class="tag">${n} · ${ex ? esc(ex.verdict) : hit ? "matched" : esc(f.severity)}</span><span>${esc(f.point)}${f.documents ? `<div class="docref">${esc(f.documents)}</div>` : ""}${ex?.why ? `<div class="docref">${esc(ex.why)}</div>` : ""}
+            <div style="margin-top:4px"><span class="note">Your view:</span> <button class="btn sm ${j === "Real" ? "primary" : ""}" data-judge="${key}|${n}|Real">Real</button> <button class="btn sm ${j === "Not real" ? "primary" : ""}" data-judge="${key}|${n}|Not real">Not real</button></div></span></li>`; }).join("") || `<li><span class="note">No findings.</span></li>`}</ul>
+        ${(rv.confirm || []).length ? `<h3 style="margin-top:10px">Confirm before keying</h3><ul class="chk">${rv.confirm.map((x, i) => { const hit = (c.checkerPoints || []).some(p => p.hubPoint === nF + i + 1 && p.hub !== "Missed"); return `<li class="${hit ? "n" : ""}"><span class="tag">${hit ? "matched" : "confirm"}</span><span>${esc(x)}</span></li>`; }).join("")}</ul>` : ""}</div>
     </div>
     ${Object.keys(fx).length ? `<p class="note" style="margin-top:8px">Facts - agency: ${esc(fx.agency || "-")} · action: ${esc(fx.actionType || "-")} · effective pay: ${esc(fx.effectivePay || "-")} · officers: checker ${fx.officersChecker ?? "-"}, Hub ${fx.officersHub ?? "-"}${fx.note ? ` · ${esc(fx.note)}` : ""}</p>` : ""}
     ${(c.lessons || []).length ? `<p class="note">Lessons: ${esc(c.lessons.join(" · "))}</p>` : ""}
+    ${(rv.cross || []).length ? `<details class="rn"><summary>The Hub's cross-checks</summary><p class="note" style="white-space:pre-line">${esc(rv.cross.join("\n"))}</p></details>` : ""}
     <details class="rn"><summary>Pages</summary><p class="note" style="white-space:pre-line">${esc(r.PageTypes || "")}</p></details></div>`;
+}
+async function judge(id, n, v){
+  const r = (TRIAL.runs || []).find(x => String(x.id || x.FileKey) === id); if (!r) return;
+  const c = parse(r.Comparison) || {}; c.judged = c.judged || {};
+  if (c.judged[n] === v) delete c.judged[n]; else c.judged[n] = v;     // a second press clears it
+  r.Comparison = JSON.stringify(c); render();
+  if (!DEMO) try { await saveListItem(L.trials, r.id, { Comparison:r.Comparison }); } catch(e){ showError("Your view couldn't be saved", e, "Try again."); }
 }
 function bindTrial(){
   const pick = e => { TRIAL.files = [...e.target.files].filter(f => /\.pdf$/i.test(f.name)).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name)); render(); };
@@ -413,5 +528,6 @@ function bindTrial(){
     return { ...r, Missed_points:(c.checkerPoints || []).filter(x => x.hub !== "Caught").map(x => `${x.hub}: ${x.point}`).join(" | "), Lessons:(c.lessons || []).join(" | ") }; }),
     [["Title","Pack"],["Agency","Agency"],["PspoRef","PSPO Ref"],["ActionType","Action"],["Pages","Pages"],["BlankPages","Blank pages"],["CheckerPoints","Checker's points"],["Caught","Caught"],["Partly","Partly"],["Missed","Missed"],["ExtraUseful","Extra useful"],["ExtraNoise","Extra noise"],["CostUsd","Cost US$"],["RunStatus","Status"],["RunOn","Run on"],["Missed_points","Not caught"],["Lessons","Lessons"],["ErrorText","Error"]]));
   const m = $("#main"), prev = m.onclick;   // bindView sets #main's click on every render; add the pack rows to it
-  m.onclick = e => { const tr = e.target.closest("tr[data-trial]"); if (!tr) return prev?.(e); TRIAL.open = TRIAL.open === tr.dataset.trial ? null : tr.dataset.trial; render(); };
+  m.onclick = e => { const jb = e.target.closest("[data-judge]"); if (jb){ const [id, n, v] = jb.dataset.judge.split("|"); return judge(id, n, v); }
+    const tr = e.target.closest("tr[data-trial]"); if (!tr) return prev?.(e); TRIAL.open = TRIAL.open === tr.dataset.trial ? null : tr.dataset.trial; render(); };
 }

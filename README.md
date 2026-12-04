@@ -93,9 +93,12 @@ For each pack the Hub:
 1. opens the PDF in the browser and skips blank pages (the backs of duplex scans);
 2. reads every page, turning sideways and upside-down pages first;
 3. **sets the Feedback Sheet aside**, along with the handwritten Team Leader feedback on the pink PSPO slip, so the review never sees the checker's answer;
-4. reviews the rest of the pack with the personnel-action review instructions;
-5. reads the Feedback Sheet on its own with the stronger model;
-6. compares the two: each of the checker's points is **Caught**, **Partly** or **Missed**, and each extra Hub point is **Useful**, **Noise** or **Unsure**.
+4. works out its own **cross-checks** across every page: officers grouped by file number or name (given name and surname swapped still counts as one person), file numbers that differ for the same officer, officers stated against those listed and declined, action types, effective pay, and effective dates more than three months apart;
+5. reviews the rest of the pack with those cross-checks as facts. The summary always opens with the action, the officers to action and the effective pay. There are at most 8 findings, plus a short **Confirm** list for things the checker must confirm outside the pack (position vacant and funded, leave bookings, offline payment);
+6. reads the Feedback Sheet on its own with the stronger model;
+7. compares the two. Each of the checker's points is **Caught**, **Partly** or **Missed**. Plain completed actions don't count, and *Outcome* notes the checker could only know from outside the pack (delay reasons, vacancy confirmed) are shown but left out of the catch rate. Each extra Hub finding is **Useful** (changes what is keyed in Ascender), **Minor**, **Noise** or **Unsure**.
+
+In each pack's details you can mark every Hub finding **Real** or **Not real**. Those judgements are saved with the pack, shown on the summary, and weigh most when the lessons are summarised.
 
 One row per pack goes to `DPM_TrialRuns` (setup kit v1.5). **Summarise the lessons** groups what was missed and what was noise across all the packs into the changes worth making. Results can be exported to CSV.
 
