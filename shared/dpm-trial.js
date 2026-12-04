@@ -287,7 +287,7 @@ function cmpSchema(){
     checkerPoints:{ type:"array", maxItems:20, description:"the checker's points - see the instructions for what counts",
       items:{ type:"object", required:["point","kind","hub"], properties:{
         point:{ type:"string", description:"the checker's point in a short sentence" },
-        kind:{ type:"string", enum:["Issue","Note","Recommendation","Action","Outcome","Completed","About the sheet"], description:"Completed = the action was simply done as requested, or 'no issues' (e.g. 'executed on Ascender as per approved'); About the sheet = about the Feedback Sheet itself (its own dates, typos, stamps, missing entries on the sheet); Outcome = known only from outside the pack or after processing (a delay reason, a confirmation made in Ascender or the establishment); the rest are found in the pack's documents" },
+        kind:{ type:"string", enum:["Issue","Note","Recommendation","Action","Outcome","Completed","About the sheet"], description:"Completed = the action was simply done as requested, or 'no issues' (e.g. 'executed on Ascender as per approved'); About the sheet = about the Feedback Sheet itself (its own dates, typos, stamps, missing entries on the sheet); Outcome = known only from outside the pack or after processing (a delay reason, a confirmation made in Ascender or the establishment, where the papers were sent, the agency's system access); the rest are found in the pack's documents" },
         hub:{ type:"string", enum:["Caught","Partly","Missed"], description:"Caught = a Hub finding, Confirm item or the summary covers the same concern; Partly = close but misses what matters; Missed = nothing covers it" },
         hubPoint:{ type:["integer","null"], description:"the number of the matching Hub item" },
         lesson:{ type:"string", description:"for Partly or Missed: what the Hub would have needed" } } } },
@@ -306,13 +306,17 @@ function cmpSchema(){
 }
 const CMP_INSTRUCTIONS = `You are testing the DPM Document Management Hub. For one pack of personnel actions, below are (1) the checker's own Feedback Sheet, written by a DPM officer after checking the pack by hand, and (2) the Hub's review of the same pack, made WITHOUT seeing the Feedback Sheet: its summary, its numbered findings and its Confirm items.
 In normal use the Hub reviews a pack BEFORE the checker - so never suggest the Hub should compare itself with a Feedback Sheet, or check whether its points were already resolved by the checker.
-The checker's points: every Issue, Note and Recommendation, and every action that was NOT done as requested (not actioned, returned, rejected, part only, delayed, duplicate). A plain completed action or 'no issues' ('actioned', 'executed on Ascender as per approved', 'ready for next pay') is NOT a point - leave it out, or mark it Completed. Mark a point About the sheet when it is about the Feedback Sheet itself (a typo or stamp date on the sheet, an entry missing from the sheet), and Outcome when it could only be known from outside the pack or after processing.
+The checker's points: every Issue, Note and Recommendation, and every action that was NOT done as requested (not actioned, returned, rejected, part only, delayed, duplicate). A plain completed action or 'no issues' ('actioned', 'executed on Ascender as per approved', 'ready for next pay') is NOT a point - leave it out, or mark it Completed. Mark a point About the sheet when it is about the Feedback Sheet itself (a typo or stamp date on the sheet, an entry missing from the sheet), and Outcome when it could only be known from outside the pack or after processing - including what the checker did with the pack ('returned to the Director', 'documents scanned, originals sent to ...'), the state of the system ('officers not yet online', 'agency has no Alesco / A-Pay access, training needed') and delay reasons.
 For each point: Caught, Partly or Missed. Different words for the same concern count as Caught; a Confirm item that asks the checker to confirm the same thing counts as Caught.
 Then judge every Hub finding that matches no checker point - strictly: Useful only if it is a real problem in the documents that changes what is keyed or needs the agency. A checker usually writes down only what went wrong, so a Useful extra is possible - but most extras should be Minor unless they meet that test.
 Compare the main facts, then give up to 3 lessons. Be brief; use only what is below.`;
 
+// Only what the checker found and did goes to the comparison - not the sheet's dates, sign-offs, stamps or handwriting,
+// which the review can never see in the pack and kept being counted as "missed".
+const FB_CONTENT = ["agency","typeOfTransaction","actions","issues","notes","recommendations"];
 function cmpText(fb, review, cross){
-  const P = ["(1) THE CHECKER'S FEEDBACK SHEET", JSON.stringify(compact(fb) || {}), "", "(2) THE HUB'S REVIEW"];
+  const sheet = Object.fromEntries(FB_CONTENT.filter(k => fb?.[k] != null).map(k => [k, fb[k]]));
+  const P = ["(1) THE CHECKER'S FEEDBACK SHEET (what the checker found and did)", JSON.stringify(compact(sheet) || {}), "", "(2) THE HUB'S REVIEW"];
   if (review.summary) P.push(`Summary: ${review.summary}`);
   review.findings.forEach((f, i) => P.push(`Hub item ${i + 1}. [${f.severity}] ${f.point}${f.documents ? ` (${f.documents})` : ""}`));
   if (!review.findings.length) P.push("No findings.");
@@ -429,18 +433,49 @@ async function trialPack(file){
     if (!run.ActionType && fb.typeOfTransaction) run.ActionType = fb.typeOfTransaction;
     // 4. compare
     prog("comparing the review with the Feedback Sheet…");
-    const c = await patient(() => trialText(cmpText(fb, review, cross), CMP_INSTRUCTIONS, cmpSchema()));
-    // Confirm items are a checklist, never extras; Outcome points (only knowable outside the pack) stay out of the catch rate
-    const nF = review.findings.length;
-    c.hubExtras = (c.hubExtras || []).filter(x => num(x.hubPoint) >= 1 && num(x.hubPoint) <= nF);
-    run.Comparison = JSON.stringify(c);
-    const pts = (c.checkerPoints || []).filter(x => !NOT_COUNTED.includes(x.kind)), ex = c.hubExtras;
-    Object.assign(run, { CheckerPoints:pts.length, Caught:pts.filter(x => x.hub === "Caught").length, Partly:pts.filter(x => x.hub === "Partly").length, Missed:pts.filter(x => x.hub === "Missed").length,
-      ExtraUseful:ex.filter(x => x.verdict === "Useful").length, ExtraNoise:ex.filter(x => x.verdict === "Noise").length });
+    Object.assign(run, await compareRun(fb, review, cross.lines));
     run.RunStatus = "Done";
     return run;
   } catch(e){ run.RunStatus = "Error"; run.ErrorText = e.message; return run; }
   finally { run.CostUsd = Math.round(trialCost(meter) * 10000) / 10000; usageMeter = null; pages.length = 0; }
+}
+
+// Compare a review with the checker's sheet; returns the columns to save. judged = your Real / Not real marks, kept.
+async function compareRun(fb, review, crossLines, judged){
+  const c = await patient(() => trialText(cmpText(fb, review, { lines:crossLines || [] }), CMP_INSTRUCTIONS, cmpSchema()));
+  // Confirm items are a checklist, never extras; points the review couldn't find in the pack stay out of the catch rate
+  const nF = review.findings.length;
+  c.hubExtras = (c.hubExtras || []).filter(x => num(x.hubPoint) >= 1 && num(x.hubPoint) <= nF);
+  if (judged && Object.keys(judged).length) c.judged = judged;
+  c.scoredOn = `${TODAY} ${hhmm(new Date())}`;
+  const pts = (c.checkerPoints || []).filter(x => !NOT_COUNTED.includes(x.kind)), ex = c.hubExtras;
+  return { Comparison:JSON.stringify(c), CheckerPoints:pts.length, Caught:pts.filter(x => x.hub === "Caught").length, Partly:pts.filter(x => x.hub === "Partly").length,
+    Missed:pts.filter(x => x.hub === "Missed").length, ExtraUseful:ex.filter(x => x.verdict === "Useful").length, ExtraNoise:ex.filter(x => x.verdict === "Noise").length };
+}
+
+// Re-score every compared pack with the current rules - the saved review and Feedback Sheet are used again, nothing is re-read
+async function trialRescore(){
+  if (TRIAL.running) return;
+  const todo = (TRIAL.runs || []).filter(r => r.RunStatus === "Done" && r.FeedbackRead && r.ReviewFindings);
+  if (!todo.length) return tell("There are no compared packs to re-score.", { title:"Re-score all" });
+  if (!(await ask(`Compare the saved review of ${todo.length} pack(s) with their Feedback Sheets again, using the current rules? Nothing is re-read - roughly US$0.04 a pack, about ${usd(todo.length * 0.04)} in all. Your Real / Not real marks are kept.`, { title:"Re-score all", ok:"Re-score" }))) return;
+  const meter = usageMeter = { haiku:{ in:0, out:0 }, sonnet:{ in:0, out:0 } };
+  TRIAL.running = true; TRIAL.stop = false; TRIAL.spent = 0; TRIAL.prog = { i:0, n:todo.length, file:"", text:"" }; render();
+  let i = 0, bad = 0;
+  try {
+    for (const r of todo){
+      if (TRIAL.stop) break;
+      TRIAL.prog = { i:++i, n:todo.length, file:r.Title, text:"" }; prog("re-scoring…");
+      try {
+        const review = parse(r.ReviewFindings) || { findings:[] }; review.findings = review.findings || [];
+        const cols = await compareRun(parse(r.FeedbackRead) || {}, review, review.cross, (parse(r.Comparison) || {}).judged);
+        Object.assign(r, cols);
+        if (!DEMO) await saveListItem(L.trials, r.id, cols);
+      } catch(e){ bad++; }
+      TRIAL.spent = trialCost(meter);
+    }
+  } finally { usageMeter = null; TRIAL.running = false; TRIAL.prog = null; render(); }
+  toast(`Re-scored ${i - bad} pack(s)${bad ? `, ${bad} couldn't be` : ""}. Estimated cost ${usd(trialCost(meter))}. Press Summarise again for lessons on the new scores.`);
 }
 
 async function saveRun(run){
@@ -558,7 +593,8 @@ function viewTrial(){
         <p class="note">From ${TRIAL.lessons.packs} pack(s), ${esc(TRIAL.lessons.at)}.</p>` : `<p class="note">When some packs have been compared, this groups what was missed and what was noise into the changes worth making.</p>`}
       <div class="revbar"><button class="btn ${TRIAL.lessons ? "" : "primary"}" id="trLessons" ${done.length && !TRIAL.lessonsBusy && readOn() ? "" : "disabled"}>${TRIAL.lessonsBusy ? "Summarising… (up to 30 seconds)" : TRIAL.lessons ? "Summarise again" : "Summarise the lessons"}</button>
         ${TRIAL.lessons ? `<button class="btn" id="trLessonsCopy">Copy the lessons</button>` : ""}
-        ${runs.length ? `<button class="btn" id="trCsv">Export CSV</button>` : ""}</div>
+        ${runs.length ? `<button class="btn" id="trCsv">Export CSV</button>` : ""}
+        ${done.length ? `<button class="btn" id="trRescore" ${TRIAL.running || !readOn() ? "disabled" : ""} title="Compare the saved reviews with the Feedback Sheets again using the current rules - nothing is re-read">Re-score all</button>` : ""}</div>
     </div>
     <div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>Pack</th><th>Agency</th><th>Action</th><th>Pages</th><th>Checker's points</th><th>Caught</th><th>Partly</th><th>Missed</th><th>Extra useful</th><th>Extra noise</th><th>Cost</th><th>Status</th><th>Run</th></tr></thead>
     <tbody>${runs.map(r => `<tr data-trial="${esc(r.id || r.FileKey)}" style="cursor:pointer"><td><b>${esc(r.Title)}</b></td><td>${esc(r.Agency)}</td><td>${esc(r.ActionType)}</td><td class="mono">${num(r.Pages)}${num(r.BlankPages) ? ` <span class="note">(${num(r.BlankPages)} blank)</span>` : ""}</td>
@@ -605,6 +641,7 @@ function bindTrial(){
   $("#trGo")?.addEventListener("click", trialStart);
   $("#trStop")?.addEventListener("click", () => { TRIAL.stop = true; render(); });
   $("#trLessons")?.addEventListener("click", trialLessons);
+  $("#trRescore")?.addEventListener("click", trialRescore);
   $("#trLessonsCopy")?.addEventListener("click", e => copyText(`Trial run lessons (${TRIAL.lessons.packs} packs, ${TRIAL.lessons.at})\n${TRIAL.lessons.summary}\n\n${TRIAL.lessons.lessons.map((l, i) => `${i + 1}. [${l.area}] ${l.lesson}${l.packs ? ` (${l.packs} packs)` : ""}${l.example ? `\n   e.g. ${l.example}` : ""}`).join("\n")}`, e.target));
   $("#trCsv")?.addEventListener("click", () => csv(`${BRAND.SHORT}-trial-runs-${TODAY}.csv`, TRIAL.runs.map(r => { const c = parse(r.Comparison) || {};
     return { ...r, Missed_points:(c.checkerPoints || []).filter(x => x.hub !== "Caught").map(x => `${x.hub}: ${x.point}`).join(" | "), Lessons:(c.lessons || []).join(" | ") }; }),
