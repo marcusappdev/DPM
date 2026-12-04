@@ -179,6 +179,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
     <button data-v="register">Register</button>
     <button data-v="ref">Agencies &amp; codes</button>
     <button data-v="settings">Settings</button>
+    <button data-v="trial" data-admin hidden title="Test the review against packs DPM's checkers have already checked">Trial runs</button>
     <span class="navsep" data-new></span>
     <button data-v="batch/new" data-new title="Type a batch in from the paper forms">+ Manual batch</button>
     <button data-v="scan/new" data-new title="Load a scanned batch and enter it beside the pages">+ Scanned batch</button>
@@ -192,6 +193,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
 
 <script src="shared/dpm-config.js?v=20261122c"></script>
 <script src="shared/dpm-core.js?v=20261125a"></script>
+<script src="shared/dpm-trial.js?v=20261204a"></script>
 <script>
 /* =====================================================================
    DPM Document Management Hub  v1.0
@@ -204,7 +206,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
    ===================================================================== */
 const CONFIG = { ...DPM_TENANT, SCOPES:["Sites.ReadWrite.All","User.Read"],
   LISTS: dpmLists({ agencies:"Agencies", ttypes:"TransactionTypes", paycodes:"PayCodes", doctypes:"DocumentTypes",
-    users:"Users", settings:"Settings", numbers:"Numbers", batches:"Batches", lines:"PaymentLines", events:"BatchEvents", docs:"BatchDocuments" }) };
+    users:"Users", settings:"Settings", numbers:"Numbers", batches:"Batches", lines:"PaymentLines", events:"BatchEvents", docs:"BatchDocuments", trials:"TrialRuns" }) };
 const L = CONFIG.LISTS;
 const DEMO = String(CONFIG.CLIENT_ID).startsWith("<<");
 
@@ -392,18 +394,20 @@ function route(){
   if (h.startsWith("batch/")){ const id = decodeURIComponent(h.slice(6)); openBatch(id); return; }
   if (h.startsWith("ref/")){ const ref = decodeURIComponent(h.slice(4)).trim().toUpperCase(), b = S.batches.find(x => String(x.Title).toUpperCase() === ref);
     if (b){ history.replaceState(null, "", "#batch/" + encodeURIComponent(b.id)); openBatch(b.id); } else { tell(`No batch ${ref} was found.`); location.hash = "batches"; } return; }
-  view = ["dash","batches","register","ref","settings"].includes(h) ? h : "dash"; ed = null; render();
+  view = ["dash","batches","register","ref","settings","trial"].includes(h) ? h : "dash"; ed = null; render();
 }
 function render(){
   $$("#nav button").forEach(b => b.classList.toggle("on", ed ? (ed.isNew && b.dataset.v === (ed.mode === "scan" ? "scan/new" : "batch/new")) : b.dataset.v === view));
   $$("#nav [data-new]").forEach(x => x.hidden = !canEnter());
+  $$("#nav [data-admin]").forEach(x => x.hidden = !isAdmin());
   const banner = (DEMO ? `<div class="banner">Demo mode - made-up agencies' batches and people, kept in this browser only until you refresh. Put the Entra app's client ID in shared/dpm-config.js to connect to SharePoint. Use the role list at the top right to try each role.</div>` : "")
     + (me.note ? `<div class="banner">${esc(me.note)}</div>` : "");
   if (ed) return renderEditor(banner);
   document.body.classList.remove("scanmode");
-  document.body.classList.toggle("wide", view === "register");
-  $("#main").innerHTML = banner + ({ dash:viewDash, batches:viewBatches, register:viewRegister, ref:viewRef, settings:viewSettings }[view])();
+  document.body.classList.toggle("wide", view === "register" || view === "trial");
+  $("#main").innerHTML = banner + ({ dash:viewDash, batches:viewBatches, register:viewRegister, ref:viewRef, settings:viewSettings, trial:viewTrial }[view])();
   bindView();
+  if (view === "trial") bindTrial();
 }
 
 /* ---------------- shared bits ---------------- */
@@ -1405,12 +1409,22 @@ async function pageTurn(p){
       description:"which edge of the image the TOP of the writing points to. Normal upright page = top. Upside down = bottom. Writing running up the page from bottom to top = left; running down the page from top to bottom = right." } } },
     instructions:"Look only at which way the printed writing on this page runs - the main title, the column headings of any table and the names in it. A table can be printed sideways on the page: then its writing runs up or down the image, not across. Don't read the content." }));
   const j = await r.json().catch(() => ({}));
+  countUsage(j);
   if (!r.ok) throw new Error(r.status === 401 ? "the reading service didn't accept your sign-in" : r.status === 429 ? "too many pages at once - wait a moment" : j.error || `reading service error ${r.status}`);
   return { top:0, right:270, bottom:180, left:90 }[j.fields?.textTop] || 0;   // degrees to turn clockwise
 }
-async function callReader(pg, strong = false){
-  const r = await callAws(JSON.stringify({ image: (await uprightImage(pg)).split(",")[1], format:"jpeg", schema: readSchema(), instructions: readInstructions(pg), ...(strong ? { strong:true } : {}) }));
+// Tokens used, by model - counted while a trial run is going (for its cost estimate)
+let usageMeter = null;
+function countUsage(j){
+  if (!usageMeter || !j?.usage) return;
+  const m = usageMeter[/sonnet/i.test(j.model || "") ? "sonnet" : "haiku"];
+  m.in += num(j.usage.input); m.out += num(j.usage.output);
+}
+// how = { schema, instructions } to read the page for something other than a payment batch (trial runs)
+async function callReader(pg, strong = false, how = null){
+  const r = await callAws(JSON.stringify({ image: (await uprightImage(pg)).split(",")[1], format:"jpeg", schema: how?.schema || readSchema(), instructions: how?.instructions || readInstructions(pg), ...(strong ? { strong:true } : {}) }));
   const j = await r.json().catch(() => ({}));
+  countUsage(j);
   if (!r.ok) throw new Error(r.status === 401 ? "the reading service didn't accept your sign-in" : r.status === 429 ? "too many pages at once - wait a moment" : j.error || j.message || `reading service error ${r.status}`);
   return j.fields || {};
 }
