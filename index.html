@@ -184,7 +184,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
     <button data-v="register">Register</button>
     <button data-v="ref">Agencies &amp; codes</button>
     <button data-v="settings">Settings</button>
-    <button data-v="trial" data-admin hidden title="Test the review against packs DPM's checkers have already checked">Trial runs</button>
+    <button data-v="trial" data-check hidden title="Test the review against packs DPM's checkers have already checked">Trial runs</button>
     <span class="navsep" data-new></span>
     <button data-v="batch/new" data-new title="Type a batch in from the paper forms">+ Manual batch</button>
     <button data-v="scan/new" data-new title="Load a scanned batch and enter it beside the pages">+ Scanned batch</button>
@@ -198,7 +198,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
 
 <script src="shared/dpm-config.js?v=20261122c"></script>
 <script src="shared/dpm-core.js?v=20261125a"></script>
-<script src="shared/dpm-trial.js?v=20261205b"></script>
+<script src="shared/dpm-trial.js?v=20261205c"></script>
 <script src="shared/dpm-personnel.js?v=20261205b"></script>
 <script>
 /* =====================================================================
@@ -212,7 +212,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
    ===================================================================== */
 const CONFIG = { ...DPM_TENANT, SCOPES:["Sites.ReadWrite.All","User.Read"],
   LISTS: dpmLists({ agencies:"Agencies", ttypes:"TransactionTypes", paycodes:"PayCodes", doctypes:"DocumentTypes",
-    users:"Users", settings:"Settings", numbers:"Numbers", batches:"Batches", lines:"PaymentLines", events:"BatchEvents", docs:"BatchDocuments", trials:"TrialRuns", pactions:"PersonnelActions" }) };
+    users:"Users", settings:"Settings", numbers:"Numbers", batches:"Batches", lines:"PaymentLines", events:"BatchEvents", docs:"BatchDocuments", trials:"TrialRuns", pactions:"PersonnelActions", tjudge:"TrialJudgements" }) };
 const L = CONFIG.LISTS;
 const DEMO = String(CONFIG.CLIENT_ID).startsWith("<<");
 
@@ -400,6 +400,8 @@ function route(){
   const h = location.hash.slice(1) || "dash";
   if (h === "scan/new"){ openBatch("new", "scan"); return; }
   if (h.startsWith("batch/")){ const id = decodeURIComponent(h.slice(6)); openBatch(id); return; }
+  if (h.startsWith("trial/")){ TRIAL.pack = decodeURIComponent(h.slice(6)); view = "trial"; ed = null; render(); scrollTo(0, 0); return; }
+  if (h === "trial") TRIAL.pack = null;
   if (h.startsWith("ref/")){ const ref = decodeURIComponent(h.slice(4)).trim().toUpperCase(), b = S.batches.find(x => String(x.Title).toUpperCase() === ref);
     if (b){ history.replaceState(null, "", "#batch/" + encodeURIComponent(b.id)); openBatch(b.id); } else { tell(`No batch ${ref} was found.`); location.hash = "batches"; } return; }
   view = ["dash","batches","register","ref","settings","trial"].includes(h) ? h : "dash"; ed = null; render();
@@ -408,6 +410,7 @@ function render(){
   $$("#nav button").forEach(b => b.classList.toggle("on", ed ? (ed.isNew && b.dataset.v === (ed.mode === "scan" ? "scan/new" : "batch/new")) : b.dataset.v === view));
   $$("#nav [data-new]").forEach(x => x.hidden = !canEnter());
   $$("#nav [data-admin]").forEach(x => x.hidden = !isAdmin());
+  $$("#nav [data-check]").forEach(x => x.hidden = !canCheck());
   const banner = (DEMO ? `<div class="banner">Demo mode - made-up agencies' batches and people, kept in this browser only until you refresh. Put the Entra app's client ID in shared/dpm-config.js to connect to SharePoint. Use the role list at the top right to try each role.</div>` : "")
     + (me.note ? `<div class="banner">${esc(me.note)}</div>` : "");
   if (ed) return renderEditor(banner);
