@@ -105,6 +105,10 @@ A batch of kind **Personnel action** is a pack of hires, terminations, transfers
 
 Personnel actions are not payments: they don't appear in the payment register or the dashboard's money totals.
 
+## The complete scan
+
+The first time a batch loaded from a scan is saved, the Hub keeps the complete PDF with it in the documents library ("<Batch Ref> Complete scan - <file name>"). Page links in the checks and review (p3, p18 …) then open the page on any PC, at any time, and **Show it beside the form** always works. **File documents** is still there for splitting the scan into separate documents. For a batch saved before this, a page link offers **Open the scan**; load the PDF, and the next Save keeps it.
+
 ## Trial runs (Admin)
 
 **Trial runs** tests the review against DPM's own checkers before it is put in front of them. It uses personnel-action packs (hires, terminations, transfers and similar) that have already been checked by hand. Each pack is one PDF, with the checker's typed Feedback Sheet scanned in it.

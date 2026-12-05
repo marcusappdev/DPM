@@ -609,7 +609,10 @@ async function goToPage(n){
   const sc = ed.scan;
   if (!sc.pages.length){
     const full = filedScanDoc();
-    if (!full) return tell(`The scan isn't open. Press "Open the scan beside this form" and load the batch's PDF - the page links then show the page.`, { title:`Page ${n}` });
+    if (!full){
+      if (await ask(`The scan isn't open on this PC. Open it beside the form and load the batch's PDF - the page links then show the page, and saving the batch keeps the scan with it for next time.`, { title:`Page ${n}`, ok:"Open the scan" })){ ed.mode = "scan"; render(); scrollTo(0, 0); }
+      return;
+    }
     await openFiledScan(full); if (!sc.pages.length) return;
   }
   if (+n > sc.pages.length) return tell(`The scan has ${sc.pages.length} page(s) - there's no page ${n}.`, { title:`Page ${n}` });
@@ -1182,7 +1185,7 @@ async function saveBatch(newStatus, opts = {}){
     ed.dirty = false; ed.isNew = false;
     toast(newStatus ? `${b.Title}: ${b.BatchStatus}` : `${b.Title} saved`);
     if (location.hash !== "#batch/" + encodeURIComponent(b.id)) history.replaceState(null, "", "#batch/" + encodeURIComponent(b.id));
-    if (wasNew) loadDocs(); else render();
+    if (wasNew) loadDocs().then(keepCompleteScan); else { render(); keepCompleteScan(); }
   } catch(e){
     showError("The batch wasn't saved", e, isForbidden(e) ? "You don't have permission to save in SharePoint - ask the site owner to add you to the DPM Officers group." : "Nothing was lost - your entries are still on the screen. Fix the problem and press Save again.");
     $$(".actions button").forEach(x => x.disabled = false);
@@ -1940,6 +1943,30 @@ function autoKind(){
     : "A Batch Control Form is in the scan - entered as an Agency batch.");
 }
 // Split the scan into documents: each run of pages with the same type and employee becomes one PDF
+// The first save of a batch loaded from a scan keeps the complete PDF with it, so the page links work on any PC, any time
+async function keepCompleteScan(){
+  const sc = ed?.scan, b = ed?.b;
+  if (!sc || !sc.pages.length || sc.kept || !b?.Title || filedScanDoc()) return;
+  const files = [...new Set(sc.pages.map(p => p.file).filter(Boolean))];
+  if (!files.length) return;
+  sc.kept = true;
+  try {
+    if (!DEMO && !docDrive) docDrive = await libraryDrive(L.docs);
+    if (!DEMO && !docDrive) throw new Error(`the ${L.docs} library isn't set up yet`);
+    const folder = `${safeName(b.AgencyName || "No agency")}/${b.Title}`;
+    for (const f of files){
+      const name = `${b.Title} Complete scan - ${safeName(f.name || "scan.pdf")}`;
+      const meta = { BatchRef:b.Title, AgencyName:b.AgencyName || "", DocumentType:"Other Supporting Document", PayNo:b.PayNo || "", PayDate:b.PayDate || "",
+        TransactionType:b.TransactionType || "", DocStatus:"Received", ReadMethod:"Manual entry", DocNotes:"Complete scan of the batch as received - kept automatically" };
+      if (DEMO) S.docs.push({ id:"doc" + Date.now() + Math.random(), FileLeafRef:name, url:URL.createObjectURL(f), ...meta });
+      else { const item = await uploadToDrive(docDrive, folder, name, f); await tagDriveItem(docDrive, item.id, meta); }
+    }
+    await logEvent(b.Title, "Document added", `The complete scan kept with the batch automatically (${files.length} file(s))`);
+    toast("The complete scan is kept with the batch - the page links work on any PC");
+    await loadDocs();
+  } catch(e){ sc.kept = false; showError("The complete scan wasn't kept with the batch", e, "The batch itself is saved. Press Save draft again to retry, or use File documents."); }
+}
+
 async function fileScan(){
   const sc = ed.scan, b = ed.b;
   if (!b.Title || ed.dirty) return tell("Save the batch first (Save draft). Documents are filed under its Batch Ref.", { title:"File documents" });
@@ -1983,7 +2010,7 @@ async function fileScan(){
         DocStatus:"Received", ReadMethod: g.pages.some(p => p.status === "read") ? "Scanned - read automatically" : "Manual entry" });
       done++;
     }
-    if (sc.keep){
+    if (sc.keep && !filedScanDoc()){
       for (const f of [...new Set(sc.pages.map(p => p.file))]){
         sc.busyText = "Keeping the complete scan…"; keepScroll(render);
         await put(`${b.Title} Complete scan - ${safeName(f.name)}`, f, { BatchRef:b.Title, AgencyName:b.AgencyName, DocumentType:"Other Supporting Document", PayNo:b.PayNo || "", PayDate:b.PayDate || "",
