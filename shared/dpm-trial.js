@@ -521,11 +521,14 @@ async function trialLessons(){
     (c.checkerPoints || []).filter(x => x.hub !== "Caught" && !NOT_COUNTED.includes(x.kind)).forEach(x => P.push(`- ${x.hub}: ${x.point}${x.lesson ? ` -> lesson: ${x.lesson}` : ""}`));
     (c.hubExtras || []).filter(x => x.verdict === "Noise" || x.verdict === "Minor").forEach(x => P.push(`- Hub ${x.verdict.toLowerCase()}: ${rv.findings[x.hubPoint - 1]?.point || ""}${x.why ? ` (${x.why})` : ""}`));
     Object.entries(c.judged || {}).forEach(([n, v]) => P.push(`- Judged by a DPM reviewer as ${v === "Real" ? "REAL" : v === "Misread" ? "NOT REAL - a misreading of the page" : "NOT REAL - not a problem"}: ${rv.findings[n - 1]?.point || ""}`));
-    (c.lessons || []).forEach(l => P.push(`- Suggested: ${l}`)); P.push(""); });
+    (c.lessons || []).forEach(l => P.push(`- Suggested: ${l}`));
+    itemsOf(r).forEach(it => judgOf(r, it).forEach(j => P.push(`- DPM CHECKER ${String(j.JudgedBy || "").split(" ")[0] || "?"} says ${j.Verdict === "Real" ? "REAL" : j.Verdict === "Misread" ? "NOT REAL - MISREAD" : "NOT REAL - NOT A PROBLEM"}: ${it.kind === "Confirm" ? "[Confirm] " : ""}${it.text}${j.Note ? ` -- because: ${j.Note}` : ""}`)));
+    missedOf(r).forEach(j => P.push(`- DPM CHECKER says the Hub MISSED: ${j.ItemText}`));
+    P.push(""); });
   TRIAL.lessonsBusy = true; render();
   try {
     const f = await patient(() => trialText(P.join("\n").slice(0, 140000),
-      `These are the results of testing the DPM Hub's review of personnel-action packs against the Feedback Sheets DPM's own checkers wrote for the same packs: what the Hub missed, where it was noise, and the lessons suggested for each pack. In normal use the Hub reviews a pack BEFORE any checker sees it, so leave out any lesson about comparing with a Feedback Sheet or about issues already resolved by the checker. Points a DPM reviewer judged REAL or NOT REAL weigh most. Group them into at most 12 lessons, the ones that affect the most packs first. Each lesson is one concrete change, with the area it belongs to, how many packs it affects and a short example.`,
+      `These are the results of testing the DPM Hub's review of personnel-action packs against the Feedback Sheets DPM's own checkers wrote for the same packs: what the Hub missed, where it was noise, and the lessons suggested for each pack. In normal use the Hub reviews a pack BEFORE any checker sees it, so leave out any lesson about comparing with a Feedback Sheet or about issues already resolved by the checker. What DPM CHECKERS say (REAL, MISREAD, NOT A PROBLEM, MISSED - and especially the reasons they give, which are often DPM's own rules) weighs most, more than the automatic scoring. Group them into at most 12 lessons, the ones that affect the most packs first. Each lesson is one concrete change, with the area it belongs to, how many packs it affects and a short example.`,
       { type:"object", required:["lessons"], properties:{ summary:{ type:"string", description:"two sentences on what the trial shows overall" },
         lessons:{ type:"array", maxItems:12, items:{ type:"object", required:["lesson","area"], properties:{ lesson:{ type:"string" },
           area:{ type:"string", enum:["Review instructions","Reading the pages","Automatic checks","Scanning","DPM process"] }, packs:{ type:["integer","null"] }, example:{ type:"string" } } } } } }));
@@ -539,7 +542,9 @@ async function trialLessons(){
 const parse = s => { try { return JSON.parse(s || "null"); } catch { return null; } };
 async function loadTrialRuns(){
   if (TRIAL.runs) return;
-  if (DEMO){ TRIAL.runs = []; return; }
+  if (DEMO){ TRIAL.runs = []; TRIAL.judg = []; return; }
+  try { TRIAL.judg = await listItems(L.tjudge); TRIAL.judgErr = ""; }
+  catch(e){ TRIAL.judg = []; TRIAL.judgErr = isMissingList(e) ? `The SharePoint list ${L.tjudge} isn't there yet - checkers' verdicts can't be saved until setup kit v1.7 is run (Setup-DPM-Hub.ps1: Enter at STEP 3, 5, 7 and 10, S at the rest).` : `Couldn't load the checkers' verdicts: ${e.message}`; }
   try { TRIAL.runs = await listItems(L.trials); TRIAL.loadErr = ""; }
   catch(e){ TRIAL.runs = []; TRIAL.loadErr = isMissingList(e) ? `The SharePoint list ${L.trials} isn't there yet - run setup kit v1.5 (Setup-DPM-Hub.ps1: Enter at STEP 3, 5 and 10, S at the rest).` : `Couldn't load ${L.trials}: ${e.message}`; }
   render();
@@ -548,92 +553,199 @@ function progHtml(){
   const g = TRIAL.prog; if (!g) return "";
   return `<b>Pack ${g.i} of ${g.n}</b>: ${esc(g.file)}<br><span class="note">${esc(g.text)}</span><br><span class="note">Estimated cost of this run so far: ${usd(TRIAL.spent)} (stops at ${usd(TRIAL.limit)})</span>`;
 }
+/* ---------------- checkers' verdicts (DPM_TrialJudgements, kit v1.7) ----------------
+   Each checker gives their own verdict on each Hub point: Real, Misread or Not a problem, with a note
+   on why (often a DPM rule), and can add what the Hub missed. Several checkers per point. */
+const VERDICTS = [["Real","Agree - real","A genuine problem a checker should act on"],["Misread","Disagree - misread","The page was read wrongly"],["Not a problem","Disagree - not a problem","Read correctly, but not a problem under DPM's rules"]];
+const myEmail = () => String(me.email || me.name || "").toLowerCase();
+function itemsOf(r){
+  const rv = parse(r.ReviewFindings) || { findings:[] };
+  return [...(rv.findings || []).map((f, i) => ({ kind:"Finding", no:i + 1, text:f.point, sev:f.severity, docs:f.documents })), ...(rv.confirm || []).map((t, i) => ({ kind:"Confirm", no:i + 1, text:t }))];
+}
+const judgOf = (r, it) => (TRIAL.judg || []).filter(j => j.PackKey === r.FileKey && j.ItemKind === it.kind && num(j.ItemNo) === it.no && j.ItemText === String(it.text).slice(0, 60000));
+const mineOf = (r, it) => judgOf(r, it).find(j => String(j.JudgedByEmail || "").toLowerCase() === myEmail());
+const missedOf = r => (TRIAL.judg || []).filter(j => j.PackKey === r.FileKey && j.ItemKind === "Missed");
+const earlierOf = (r, it) => it.kind === "Finding" ? (parse(r.Comparison) || {}).judged?.[it.no] : null;   // marks made before verdicts had their own list
+async function saveJudg(j, fields){
+  Object.assign(j, fields, { JudgedBy:me.name, JudgedByEmail:myEmail(), JudgedOn:`${TODAY} ${hhmm(new Date())}` });
+  if (DEMO){ j.id = j.id || "tj" + Math.random().toString(36).slice(2, 8); }
+  else { const res = await saveListItem(L.tjudge, j.id, { Title:j.Title, PackKey:j.PackKey, PackTitle:j.PackTitle, ItemKind:j.ItemKind, ItemNo:j.ItemNo, ItemText:j.ItemText,
+    Verdict:j.Verdict, Note:j.Note || "", JudgedBy:j.JudgedBy, JudgedByEmail:j.JudgedByEmail, JudgedOn:j.JudgedOn }); j.id = j.id || res?.id; }
+  if (!TRIAL.judg.includes(j)) TRIAL.judg.push(j);
+}
+async function dropJudg(j){ if (!DEMO && j.id) await deleteListItem(L.tjudge, j.id); TRIAL.judg = TRIAL.judg.filter(x => x !== j); }
+async function setVerdict(r, it, v){
+  if (TRIAL.judgErr) return tell(TRIAL.judgErr, { title:"Your verdict" });
+  const j = mineOf(r, it);
+  try {
+    if (j && j.Verdict === v && !String(j.Note || "").trim()) await dropJudg(j);       // a second press clears it
+    else await saveJudg(j || { Title:`${r.FileKey}|${it.kind}${it.no}|${myEmail()}`.slice(0, 255), PackKey:r.FileKey, PackTitle:r.Title, ItemKind:it.kind, ItemNo:it.no, ItemText:String(it.text).slice(0, 60000), Note:"" }, { Verdict:v });
+  } catch(e){ showError("Your verdict wasn't saved", e, "Try again."); }
+  renderPackKeep();
+}
+async function setNote(r, it, note){
+  const j = mineOf(r, it); if (!j || j.Note === note) return;
+  try { await saveJudg(j, { Note:note }); toast("Note saved"); } catch(e){ showError("Your note wasn't saved", e, "Try again."); }
+}
+async function addMissed(r, text){
+  if (!String(text).trim()) return;
+  if (TRIAL.judgErr) return tell(TRIAL.judgErr, { title:"What the Hub missed" });
+  try { await saveJudg({ Title:`${r.FileKey}|Missed${Date.now()}|${myEmail()}`.slice(0, 255), PackKey:r.FileKey, PackTitle:r.Title, ItemKind:"Missed", ItemNo:Date.now() % 1e9, ItemText:String(text).trim().slice(0, 60000), Note:"" }, { Verdict:"Missed by the Hub" }); }
+  catch(e){ showError("It wasn't saved", e, "Try again."); }
+  renderPackKeep();
+}
+function verdictStats(runs){
+  const v = { Real:0, Misread:0, "Not a problem":0 }, who = new Set(); let multi = 0, agree = 0, missed = 0;
+  runs.forEach(r => itemsOf(r).forEach(it => { const js = judgOf(r, it).filter(j => v[j.Verdict] != null);
+    js.forEach(j => { v[j.Verdict]++; who.add(j.JudgedByEmail); });
+    if (js.length > 1){ multi++; if (new Set(js.map(j => j.Verdict)).size === 1) agree++; } }));
+  runs.forEach(r => { missed += missedOf(r).length; missedOf(r).forEach(j => who.add(j.JudgedByEmail)); });
+  const total = v.Real + v.Misread + v["Not a problem"];
+  return { ...v, total, checkers:who.size, multi, agree, missed };
+}
+const packProgress = r => { const its = itemsOf(r); return { all:its.length, mine:its.filter(it => mineOf(r, it)).length, any:its.filter(it => judgOf(r, it).length).length }; };
+const nextPack = () => [...(TRIAL.runs || [])].filter(r => r.RunStatus === "Done").sort((a, b) => String(a.Title).localeCompare(String(b.Title)))
+  .find(r => r !== curPack() && (p => p.all && p.mine < p.all)(packProgress(r)));
+const curPack = () => (TRIAL.runs || []).find(r => String(r.id || r.FileKey) === TRIAL.pack);
+
+/* ---------------- the scan beside a pack (the checker's own copy of the PDF) ---------------- */
+const keySize = k => num(String(k || "").split("|")[0]);
+const fileFor = r => (TRIAL.files || []).find(f => f.name === r.Title && (!keySize(r.FileKey) || f.size === keySize(r.FileKey))) || (TRIAL.files || []).find(f => f.name === r.Title);
+TRIAL.vw = { key:null, n:1, rot:0, zoom:false };
+TRIAL.pdfDocs = new Map(); TRIAL.pageImgs = new Map();
+async function trialPageImg(r, n, rot){
+  const f = fileFor(r); if (!f) return null;
+  const ck = `${r.FileKey}|${n}|${rot}`; if (TRIAL.pageImgs.has(ck)) return TRIAL.pageImgs.get(ck);
+  let doc = TRIAL.pdfDocs.get(r.FileKey);
+  if (!doc){ const lib = await loadPdfJs(); doc = await lib.getDocument({ data:new Uint8Array(await f.arrayBuffer()) }).promise; TRIAL.pdfDocs.set(r.FileKey, doc); }
+  const pg = await doc.getPage(Math.min(Math.max(1, n), doc.numPages));
+  const v0 = pg.getViewport({ scale:1 }), vp = pg.getViewport({ scale:Math.min(2.2, 1500 / Math.max(v0.width, v0.height)), rotation:(pg.rotate + rot) % 360 });
+  const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext:x, viewport:vp }).promise;
+  const img = { src:c.toDataURL("image/jpeg", 0.85), pages:doc.numPages };
+  if (TRIAL.pageImgs.size > 40) TRIAL.pageImgs.delete(TRIAL.pageImgs.keys().next().value);
+  TRIAL.pageImgs.set(ck, img); return img;
+}
+function pageTypeOf(r, n){ const m = String(r.PageTypes || "").split("\n").find(x => x.startsWith(`p${n} `)); return m ? m.slice(String(n).length + 2) : ""; }
+function trialPaneHtml(r){
+  const vw = TRIAL.vw, f = fileFor(r);
+  if (!f) return `<div class="viewpane"><div class="vh"><b>The scan</b></div><div class="vb" style="background:var(--surface2);align-items:center"><div style="max-width:360px;text-align:center;padding:20px">
+    <p>Open your copy of <b>${esc(r.Title)}</b> to see each page beside the review.</p>
+    <label class="btn primary">Open this pack's PDF<input type="file" id="tvFile" accept=".pdf,application/pdf" hidden></label>
+    <p class="note" style="margin-top:12px">Or choose the folder of packs once on the Trial runs page - every pack then opens by itself. The PDF stays on this PC; nothing is uploaded.</p></div></div></div>`;
+  return `<div class="viewpane ${vw.zoom ? "zoom" : ""}" id="tvPane"><div class="vh"><b>Page ${vw.n}${vw.pages ? ` of ${vw.pages}` : ""}</b><span class="note">${esc(pageTypeOf(r, vw.n))}</span><span class="grow"></span>
+      <button class="btn sm" data-tvp="-1" ${vw.n <= 1 ? "disabled" : ""}>‹ Prev</button><button class="btn sm" data-tvp="1" ${vw.pages && vw.n >= vw.pages ? "disabled" : ""}>Next ›</button>
+      <button class="btn sm" data-tvrot="1" title="Rotate">⟳</button><button class="btn sm" data-tvzoom="1">${vw.zoom ? "Fit" : "Zoom"}</button></div>
+    <div class="vb" id="tvBody">${vw.img ? `<img src="${vw.img}" alt="Page ${vw.n}">` : vw.err ? `<p style="color:#fff">${esc(vw.err)}</p>` : `<p style="color:#fff">Opening page ${vw.n}…</p>`}</div></div>`;
+}
+async function showTrialPage(n){
+  const r = curPack(); if (!r) return;
+  const vw = TRIAL.vw; if (vw.key !== r.FileKey){ vw.key = r.FileKey; vw.rot = 0; vw.pages = null; }
+  vw.n = Math.max(1, +n || 1); vw.img = null; vw.err = ""; paintPane(r);
+  if (!fileFor(r)) return;
+  try { const im = await trialPageImg(r, vw.n, vw.rot); if (TRIAL.vw.n !== vw.n || curPack() !== r) return; vw.img = im?.src; vw.pages = im?.pages; if (vw.n > vw.pages){ vw.n = vw.pages; } }
+  catch(e){ vw.err = `Couldn't open the page: ${e.message}`; }
+  paintPane(r);
+}
+function paintPane(r){ const box = $("#tvBox"); if (box) box.innerHTML = trialPaneHtml(r); }
+function renderPackKeep(){ const y = scrollY; render(); scrollTo(0, y); }
+
+/* ---------------- the page ---------------- */
 function viewTrial(){
-  if (!isAdmin()) return `<div class="banner">Trial runs are for Admins.</div>`;
+  if (!canCheck()) return `<div class="banner">Trial runs are for Checkers and Admins.</div>`;
   if (!TRIAL.runs){ loadTrialRuns(); return `<div class="empty">Loading the trial runs…</div>`; }
+  if (TRIAL.pack) return viewTrialPack();
+  const admin = isAdmin();
   const runs = [...TRIAL.runs].sort((a, b) => String(b.RunOn || "").localeCompare(String(a.RunOn || ""))), done = runs.filter(r => r.RunStatus === "Done");
   const t = k => done.reduce((a, r) => a + num(r[k]), 0);
   const cmps = done.map(r => parse(r.Comparison) || {}), minor = cmps.reduce((a, c) => a + (c.hubExtras || []).filter(x => x.verdict === "Minor").length, 0);
   const outcomes = cmps.reduce((a, c) => a + (c.checkerPoints || []).filter(x => NOT_COUNTED.includes(x.kind)).length, 0);
-  const judged = cmps.flatMap(c => Object.values(c.judged || {})), real = judged.filter(v => v === "Real").length, misread = judged.filter(v => v === "Misread").length;
+  const vs = verdictStats(done);
   const pts = t("CheckerPoints"), rate = pts ? Math.round((t("Caught") + t("Partly") / 2) / pts * 100) : null;
   const cost = runs.reduce((a, r) => a + num(r.CostUsd), 0), pages = runs.reduce((a, r) => a + num(r.Pages), 0), blanks = runs.reduce((a, r) => a + num(r.BlankPages), 0);
   const chosen = TRIAL.files, newOnes = chosen.filter(f => TRIAL.rerun || !trialDone(f)), mb = newOnes.reduce((a, f) => a + f.size, 0) / 1e6;
   const pill2 = s => `<span class="pill ${s === "Done" ? "p-ok" : s === "Error" ? "p-bad" : s === "Running" ? "p-vh" : "p-grey"}">${esc(s || "")}</span>`;
-  return `<div class="bar"><h2>Trial runs</h2><span class="grow"></span></div>
-    ${TRIAL.loadErr ? `<div class="banner err">${esc(TRIAL.loadErr)}</div>` : ""}
-    ${readOn() ? "" : `<div class="banner">Read automatically is off - an Admin sets AwsApiUrl and ReadAutomatically in Settings first.</div>`}
-    <div class="card"><h3>Test the review against DPM's checkers</h3>
-      <p>Choose personnel-action packs that have already been checked by hand - one PDF per pack, with the checker's Feedback Sheet scanned in it. For each pack the Hub reads the pages, <b>sets the Feedback Sheet aside</b>, reviews the rest, then reads the Feedback Sheet and compares the two. The results show what the review catches, what it misses, and what to change. Nothing is added to the batches or the register.</p>
-      <div class="revbar">
-        <label class="btn">Choose PDFs<input type="file" id="trFiles" accept=".pdf,application/pdf" multiple hidden ${TRIAL.running ? "disabled" : ""}></label>
-        <label class="btn">Choose a folder<input type="file" id="trDir" webkitdirectory multiple hidden ${TRIAL.running ? "disabled" : ""}></label>
-        <span>${chosen.length ? `<b>${chosen.length}</b> pack(s) chosen · <b>${newOnes.length}</b> to run (${mb.toFixed(0)} MB)` : `<span class="note">No packs chosen yet</span>`}</span>
-      </div>
+  const nx = nextPack(), pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "-";
+  const pickers = `<label class="btn">Choose PDFs<input type="file" id="trFiles" accept=".pdf,application/pdf" multiple hidden ${TRIAL.running ? "disabled" : ""}></label>
+        <label class="btn">Choose a folder<input type="file" id="trDir" webkitdirectory multiple hidden ${TRIAL.running ? "disabled" : ""}></label>`;
+  return `<div class="bar"><h2>Trial runs</h2><span class="grow"></span>${nx ? `<button class="btn primary" data-trgo="${esc(nx.id || nx.FileKey)}">Next pack to review ›</button>` : ""}</div>
+    ${TRIAL.loadErr ? `<div class="banner err">${esc(TRIAL.loadErr)}</div>` : ""}${TRIAL.judgErr ? `<div class="banner err">${esc(TRIAL.judgErr)}</div>` : ""}
+    ${admin && !readOn() ? `<div class="banner">Read automatically is off - an Admin sets AwsApiUrl and ReadAutomatically in Settings first.</div>` : ""}
+    ${admin ? `<div class="card"><h3>Test the review against DPM's checkers</h3>
+      <p>Choose personnel-action packs that have already been checked by hand - one PDF per pack, with the checker's Feedback Sheet scanned in it. For each pack the Hub reads the pages, <b>sets the Feedback Sheet aside</b>, reviews the rest, then reads the Feedback Sheet and compares the two. Checkers then judge each of the Hub's points beside the scan. Nothing is added to the batches or the register.</p>
+      <div class="revbar">${pickers}
+        <span>${chosen.length ? `<b>${chosen.length}</b> pack(s) chosen · <b>${newOnes.length}</b> to run (${mb.toFixed(0)} MB)` : `<span class="note">No packs chosen yet</span>`}</span></div>
       <div class="revbar">
         <label><input type="checkbox" id="trBlank" ${TRIAL.skipBlank ? "checked" : ""}> Skip blank pages</label>
         <label title="Reads the first and last pages first; a pack without a Feedback Sheet can't be compared, so the rest isn't read"><input type="checkbox" id="trSheet" ${TRIAL.needSheet ? "checked" : ""}> Skip packs with no Feedback Sheet</label>
         <label><input type="checkbox" id="trRerun" ${TRIAL.rerun ? "checked" : ""}> Run packs already done again</label>
-        <label>Stop when the estimated cost reaches US$ <input type="number" id="trLimit" min="1" step="1" value="${TRIAL.limit}" style="width:70px"></label>
-      </div>
+        <label>Stop when the estimated cost reaches US$ <input type="number" id="trLimit" min="1" step="1" value="${TRIAL.limit}" style="width:70px"></label></div>
       <div class="revbar">
         ${TRIAL.running ? `<button class="btn" id="trStop" ${TRIAL.stop ? "disabled" : ""}>${TRIAL.stop ? "Stopping after this pack…" : "Stop after this pack"}</button>`
           : `<button class="btn primary" id="trGo" ${newOnes.length && readOn() ? "" : "disabled"}>Start the trial run</button>`}
-        <span class="note">A pack of about 15 pages takes 1-2 minutes and costs roughly US$0.20-0.40. Keep this tab open while it runs.</span>
-      </div>
-      <div id="trProg" style="margin-top:10px">${progHtml()}</div>
-    </div>
+        <span class="note">A pack of about 15 pages takes 1-2 minutes and costs roughly US$0.20-0.40. Keep this tab open while it runs.</span></div>
+      <div id="trProg" style="margin-top:10px">${progHtml()}</div></div>`
+    : `<div class="card"><h3>Judge the Hub's review of packs DPM has already checked</h3>
+      <p>For each pack, the Hub read the scan and listed the points it would query. Open a pack, look at each point beside the page it refers to, and say whether you <b>agree it's real</b>, or <b>disagree</b> - because the page was <b>misread</b>, or because it's <b>not a problem</b> under DPM's rules. A short note on why helps most, and so does anything the Hub <b>missed</b>.</p>
+      <div class="revbar">${pickers}<span>${chosen.length ? `<b>${chosen.length}</b> PDF(s) open on this PC` : `<span class="note">Choose the folder of packs once - each pack's scan then opens beside its review. Nothing is uploaded.</span>`}</span></div></div>`}
     <div class="grid kpis dash" style="margin-top:14px">
       <div class="card kpi k-b"><div class="l">Packs compared</div><div class="v">${done.length}</div><div class="s">${runs.length - done.length} other (no sheet found or error)</div></div>
-      <div class="card kpi k-a"><div class="l">Checker's points caught</div><div class="v">${rate == null ? "-" : rate + "%"}</div><div class="s">${t("Caught")} caught · ${t("Partly")} partly · ${t("Missed")} missed of ${pts}${outcomes ? ` · ${outcomes} not counted (done as asked, about the sheet itself, or only knowable outside the pack)` : ""}</div></div>
-      <div class="card kpi k-h"><div class="l">Extra points from the Hub</div><div class="v">${t("ExtraUseful") + minor + t("ExtraNoise")}</div><div class="s">${t("ExtraUseful")} useful · ${minor} minor · ${t("ExtraNoise")} noise${judged.length ? `<br>You judged ${judged.length}: <b>${real} real</b> · ${misread} misread · ${judged.length - real - misread} not a problem` : ""}</div></div>
-      <div class="card kpi k-s"><div class="l">Estimated cost</div><div class="v sm">${usd(cost)}</div><div class="s">${runs.length ? usd(cost / runs.length) + " a pack · " : ""}${pages} pages, ${blanks} blank skipped</div></div>
+      <div class="card kpi k-a"><div class="l">Checker's points caught</div><div class="v">${rate == null ? "-" : rate + "%"}</div><div class="s">${t("Caught")} caught · ${t("Partly")} partly · ${t("Missed")} missed of ${pts}${outcomes ? ` · ${outcomes} not counted` : ""}</div></div>
+      <div class="card kpi k-h"><div class="l">Checkers' verdicts on the Hub's points</div><div class="v">${vs.total ? pct(vs.Real, vs.total) + " real" : "-"}</div><div class="s">${vs.total} verdict(s) from ${vs.checkers} checker(s): ${vs.Real} real · ${vs.Misread} misread · ${vs["Not a problem"]} not a problem${vs.multi ? `<br>Checkers agree on ${vs.agree} of ${vs.multi} point(s) judged twice or more` : ""}${vs.missed ? `<br>${vs.missed} thing(s) the Hub missed` : ""}</div></div>
+      <div class="card kpi k-s"><div class="l">${admin ? "Estimated cost" : "Hub's own scoring"}</div><div class="v sm">${admin ? usd(cost) : `${t("ExtraUseful") + minor} extra`}</div><div class="s">${admin ? `${runs.length ? usd(cost / runs.length) + " a pack · " : ""}${pages} pages, ${blanks} blank skipped` : `${t("ExtraUseful")} useful · ${minor} minor · ${t("ExtraNoise")} noise - the checkers' verdicts count more`}</div></div>
     </div>
     <div class="card" style="margin-top:14px"><h3>Lessons</h3>
       ${TRIAL.lessons ? `${TRIAL.lessons.summary ? `<p>${esc(TRIAL.lessons.summary)}</p>` : ""}<ul class="chk">${TRIAL.lessons.lessons.map(l => `<li class="w"><span class="tag">${esc(l.area || "")}</span><span><b>${esc(l.lesson)}</b>${l.packs ? ` <span class="note">(${l.packs} pack${l.packs === 1 ? "" : "s"})</span>` : ""}${l.example ? `<div class="docref">${esc(l.example)}</div>` : ""}</span></li>`).join("")}</ul>
-        <p class="note">From ${TRIAL.lessons.packs} pack(s), ${esc(TRIAL.lessons.at)}.</p>` : `<p class="note">When some packs have been compared, this groups what was missed and what was noise into the changes worth making.</p>`}
-      <div class="revbar"><button class="btn ${TRIAL.lessons ? "" : "primary"}" id="trLessons" ${done.length && !TRIAL.lessonsBusy && readOn() ? "" : "disabled"}>${TRIAL.lessonsBusy ? "Summarising… (up to 30 seconds)" : TRIAL.lessons ? "Summarise again" : "Summarise the lessons"}</button>
+        <p class="note">From ${TRIAL.lessons.packs} pack(s), ${esc(TRIAL.lessons.at)}.</p>` : `<p class="note">When packs have been compared and judged, this groups the checkers' verdicts, what was missed and what was noise into the changes worth making.</p>`}
+      <div class="revbar">${admin ? `<button class="btn ${TRIAL.lessons ? "" : "primary"}" id="trLessons" ${done.length && !TRIAL.lessonsBusy && readOn() ? "" : "disabled"}>${TRIAL.lessonsBusy ? "Summarising… (up to 30 seconds)" : TRIAL.lessons ? "Summarise again" : "Summarise the lessons"}</button>` : ""}
         ${TRIAL.lessons ? `<button class="btn" id="trLessonsCopy">Copy the lessons</button>` : ""}
-        ${runs.length ? `<button class="btn" id="trCsv">Export CSV</button>` : ""}
-        ${done.length ? `<button class="btn" id="trRescore" ${TRIAL.running || !readOn() ? "disabled" : ""} title="Compare the saved reviews with the Feedback Sheets again using the current rules - nothing is re-read">Re-score all</button>` : ""}</div>
+        ${admin && runs.length ? `<button class="btn" id="trCsv">Export CSV</button>` : ""}
+        ${(TRIAL.judg || []).length ? `<button class="btn" id="trJCsv">Export the verdicts</button>` : ""}
+        ${admin && done.length ? `<button class="btn" id="trRescore" ${TRIAL.running || !readOn() ? "disabled" : ""} title="Compare the saved reviews with the Feedback Sheets again using the current rules - nothing is re-read">Re-score all</button>` : ""}</div>
     </div>
-    <div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>Pack</th><th>Agency</th><th>Action</th><th>Pages</th><th>Checker's points</th><th>Caught</th><th>Partly</th><th>Missed</th><th>Extra useful</th><th>Extra noise</th><th>Cost</th><th>Status</th><th>Run</th></tr></thead>
-    <tbody>${runs.map(r => `<tr data-trial="${esc(r.id || r.FileKey)}" style="cursor:pointer"><td><b>${esc(r.Title)}</b></td><td>${esc(r.Agency)}</td><td>${esc(r.ActionType)}</td><td class="mono">${num(r.Pages)}${num(r.BlankPages) ? ` <span class="note">(${num(r.BlankPages)} blank)</span>` : ""}</td>
-      <td class="mono">${r.RunStatus === "Done" ? num(r.CheckerPoints) : ""}</td><td class="mono">${r.RunStatus === "Done" ? num(r.Caught) : ""}</td><td class="mono">${r.RunStatus === "Done" ? num(r.Partly) : ""}</td><td class="mono">${r.RunStatus === "Done" ? num(r.Missed) : ""}</td>
-      <td class="mono">${r.RunStatus === "Done" ? num(r.ExtraUseful) : ""}</td><td class="mono">${r.RunStatus === "Done" ? num(r.ExtraNoise) : ""}</td><td class="mono">${usd(r.CostUsd)}</td><td>${pill2(r.RunStatus)}</td><td class="mono">${esc(r.RunOn)}</td></tr>
-      ${TRIAL.open === (r.id || r.FileKey) ? `<tr><td colspan="13">${trialDetail(r)}</td></tr>` : ""}`).join("") || `<tr><td colspan="13" class="empty">No packs run yet.</td></tr>`}</tbody></table></div>
-    <p class="count">${runs.length} pack(s) · click a pack for the details</p>`;
+    <div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>Pack</th><th>Agency</th><th>Action</th><th>Pages</th><th>Hub's points</th><th>Judged</th><th>By you</th><th>Checker's points caught</th>${admin ? "<th>Cost</th>" : ""}<th>Status</th><th>Scan</th></tr></thead>
+    <tbody>${runs.map(r => { const pg = packProgress(r), cp = num(r.CheckerPoints);
+      return `<tr data-trial="${esc(r.id || r.FileKey)}" style="cursor:pointer"><td><b>${esc(r.Title)}</b></td><td>${esc(r.Agency)}</td><td>${esc(r.ActionType)}</td><td class="mono">${num(r.Pages)}${num(r.BlankPages) ? ` <span class="note">(${num(r.BlankPages)} blank)</span>` : ""}</td>
+      <td class="mono">${r.RunStatus === "Done" ? pg.all : ""}</td><td class="mono">${r.RunStatus === "Done" && pg.all ? `${pg.any} of ${pg.all}` : ""}</td><td class="mono">${r.RunStatus === "Done" && pg.all ? (pg.mine === pg.all ? "✓ all" : `${pg.mine} of ${pg.all}`) : ""}</td>
+      <td class="mono">${r.RunStatus === "Done" && cp ? `${num(r.Caught)}${num(r.Partly) ? ` + ${num(r.Partly)} partly` : ""} of ${cp}` : ""}</td>${admin ? `<td class="mono">${usd(r.CostUsd)}</td>` : ""}<td>${pill2(r.RunStatus)}</td><td>${fileFor(r) ? "✓ open" : ""}</td></tr>`; }).join("") || `<tr><td colspan="11" class="empty">No packs run yet.</td></tr>`}</tbody></table></div>
+    <p class="count">${runs.length} pack(s) · click a pack to judge it beside its scan</p>`;
 }
-function trialDetail(r){
-  const c = parse(r.Comparison) || {}, rv = parse(r.ReviewFindings) || { findings:[] }, fb = parse(r.FeedbackRead) || {}, fx = c.facts || {}, jd = c.judged || {};
-  const cls = { Caught:"n", Partly:"w", Missed:"e", Useful:"n", Minor:"w", Noise:"e", Unsure:"w" }, key = esc(r.id || r.FileKey);
-  const nF = rv.findings.length;
-  return `<div style="padding:6px 4px">
-    ${r.ErrorText ? `<div class="banner err">${esc(r.ErrorText)}</div>` : ""}
-    ${c.summary ? `<p><b>${esc(c.summary)}</b></p>` : ""}
-    <div class="grid two">
-      <div><h3>The checker's points</h3><ul class="chk">${(c.checkerPoints || []).map(x => `<li class="${NOT_COUNTED.includes(x.kind) ? "w" : cls[x.hub] || "w"}"><span class="tag">${NOT_COUNTED.includes(x.kind) ? `${esc(x.kind)} · not counted` : esc(x.hub)}</span><span>${esc(x.point)}${x.hubPoint ? ` <span class="note">(Hub item ${x.hubPoint})</span>` : ""}${x.lesson ? `<div class="docref">Lesson: ${esc(x.lesson)}</div>` : ""}</span></li>`).join("") || `<li><span class="note">${r.RunStatus === "Done" ? "The Feedback Sheet raises nothing beyond the actions done." : "Not compared."}</span></li>`}</ul>
-        ${(fb.issues || []).length || (fb.notes || []).length ? `<p class="note" style="margin-top:8px">Feedback Sheet${r.FeedbackPages ? ` (page ${esc(r.FeedbackPages)})` : ""} - issues: ${esc((fb.issues || []).join("; ") || "none")} · notes: ${esc((fb.notes || []).join("; ") || "none")}</p>` : ""}</div>
-      <div><h3>The Hub's review</h3>${rv.summary ? `<p class="note">${esc(rv.summary)}</p>` : ""}
-        <ul class="chk">${rv.findings.map((f, i) => { const n = i + 1, ex = (c.hubExtras || []).find(x => x.hubPoint === n), hit = (c.checkerPoints || []).some(x => x.hubPoint === n && x.hub !== "Missed"), j = jd[n];
-          return `<li class="${ex ? cls[ex.verdict] : hit ? "n" : "w"}"><span class="tag">${n} · ${ex ? esc(ex.verdict) : hit ? "matched" : esc(f.severity)}</span><span>${esc(f.point)}${f.documents ? `<div class="docref">${esc(f.documents)}</div>` : ""}${ex?.why ? `<div class="docref">${esc(ex.why)}</div>` : ""}
-            <div style="margin-top:4px"><span class="note">Your view:</span> <button class="btn sm ${j === "Real" ? "primary" : ""}" data-judge="${key}|${n}|Real" title="A genuine problem a checker should act on">Real</button> <button class="btn sm ${j === "Misread" ? "primary" : ""}" data-judge="${key}|${n}|Misread" title="Not real - the page was read wrongly">Not real: misread</button> <button class="btn sm ${j === "Not a problem" || j === "Not real" ? "primary" : ""}" data-judge="${key}|${n}|Not a problem" title="Not real - read correctly, but not a problem (or the wrong conclusion)">Not real: not a problem</button></div></span></li>`; }).join("") || `<li><span class="note">No findings.</span></li>`}</ul>
-        ${(rv.confirm || []).length ? `<h3 style="margin-top:10px">Confirm before keying</h3><ul class="chk">${rv.confirm.map((x, i) => { const hit = (c.checkerPoints || []).some(p => p.hubPoint === nF + i + 1 && p.hub !== "Missed"); return `<li class="${hit ? "n" : ""}"><span class="tag">${hit ? "matched" : "confirm"}</span><span>${esc(x)}</span></li>`; }).join("")}</ul>` : ""}</div>
-    </div>
-    ${Object.keys(fx).length ? `<p class="note" style="margin-top:8px">Facts - agency: ${esc(fx.agency || "-")} · action: ${esc(fx.actionType || "-")} · effective pay: ${esc(fx.effectivePay || "-")} · officers: checker ${fx.officersChecker ?? "-"}, Hub ${fx.officersHub ?? "-"}${fx.note ? ` · ${esc(fx.note)}` : ""}</p>` : ""}
-    ${(c.lessons || []).length ? `<p class="note">Lessons: ${esc(c.lessons.join(" · "))}</p>` : ""}
-    ${(rv.cross || []).length ? `<details class="rn"><summary>The Hub's cross-checks</summary><p class="note" style="white-space:pre-line">${esc(rv.cross.join("\n"))}</p></details>` : ""}
-    <details class="rn"><summary>Pages</summary><p class="note" style="white-space:pre-line">${esc(r.PageTypes || "")}</p></details></div>`;
+
+function viewTrialPack(){
+  const r = curPack(); if (!r) return `<div class="banner">That pack isn't in the trial runs. <a href="#trial">Back to Trial runs</a></div>`;
+  if (TRIAL.vw.key !== r.FileKey){ setTimeout(() => showTrialPage(1), 0); }
+  const c = parse(r.Comparison) || {}, rv = parse(r.ReviewFindings) || { findings:[] }, fb = parse(r.FeedbackRead) || {}, its = itemsOf(r), pg = packProgress(r), nx = nextPack();
+  const cls = { Real:"n", Misread:"e", "Not a problem":"w" };
+  const itemHtml = it => {
+    const mine = mineOf(r, it), others = judgOf(r, it).filter(j => j !== mine), early = earlierOf(r, it), key = `${it.kind}|${it.no}`;
+    return `<li class="${mine ? cls[mine.Verdict] || "" : ""}" data-item="${esc(key)}"><span class="tag">${it.kind === "Confirm" ? "Confirm" : `${it.no} · ${esc(it.sev || "")}`}</span><span style="flex:1">${linkPages(it.text)}${it.docs ? `<div class="docref">${linkPages(it.docs)}</div>` : ""}
+      <div class="revbar" style="margin:6px 0 0">${VERDICTS.map(([v, lab, tip]) => `<button class="btn sm ${mine?.Verdict === v ? "primary" : ""}" data-verdict="${esc(key)}|${v}" title="${tip}">${lab}</button>`).join(" ")}</div>
+      ${mine ? `<input class="tjnote" data-note="${esc(key)}" placeholder="Why? e.g. the DPM rule, or what the page actually says" value="${esc(mine.Note || "")}" style="width:100%;margin-top:6px">` : ""}
+      ${others.length || early ? `<div class="docref" style="margin-top:4px">${others.map(j => `<b>${esc(j.JudgedBy || j.JudgedByEmail)}</b>: ${esc(j.Verdict)}${j.Note ? ` - ${esc(j.Note)}` : ""}`).join(" · ")}${early ? `${others.length ? " · " : ""}<b>Earlier mark</b>: ${esc(early)}` : ""}</div>` : ""}</span></li>`;
+  };
+  const missed = missedOf(r);
+  return `<div class="bar"><a class="btn" href="#trial">← Trial runs</a><h2 style="margin-left:10px">${esc(r.Title)}</h2><span class="note" style="margin-left:8px">${esc([r.Agency, r.ActionType, r.PspoRef].filter(Boolean).join(" · "))}</span><span class="grow"></span>
+      <span class="note">You've judged ${pg.mine} of ${pg.all}</span>${nx ? `<button class="btn primary" data-trgo="${esc(nx.id || nx.FileKey)}" style="margin-left:8px">Next pack ›</button>` : ""}</div>
+    ${TRIAL.judgErr ? `<div class="banner err">${esc(TRIAL.judgErr)}</div>` : ""}
+    <div class="split"><div class="left">
+      <div class="sec s-rev"><h3>The Hub's review <span class="note">- made without the Feedback Sheet; click a page number to see it</span></h3>
+        ${rv.summary ? `<p><b>${linkPages(rv.summary)}</b></p>` : ""}
+        <ul class="chk">${its.filter(it => it.kind === "Finding").map(itemHtml).join("") || `<li><span class="note">No points raised.</span></li>`}</ul>
+        ${its.some(it => it.kind === "Confirm") ? `<h3 style="margin-top:12px">Confirm before keying</h3><ul class="chk">${its.filter(it => it.kind === "Confirm").map(itemHtml).join("")}</ul>` : ""}</div>
+      <div class="sec s-chk" style="margin-top:14px"><h3>What did the Hub miss?</h3>
+        <ul class="chk">${missed.map(j => `<li class="e"><span class="tag">Missed</span><span style="flex:1">${linkPages(j.ItemText)}<div class="docref">${esc(j.JudgedBy || j.JudgedByEmail)} · ${esc(j.JudgedOn || "")}</div></span>${String(j.JudgedByEmail || "").toLowerCase() === myEmail() ? `<button class="x" data-unmiss="${esc(j.id)}" title="Remove">×</button>` : ""}</li>`).join("")}</ul>
+        <div class="revbar"><input id="tjMissed" placeholder="Something a checker would query that the Hub didn't - with the page, e.g. 'p6: the minute says do not action'" style="flex:1"><button class="btn" id="tjAddMissed">Add</button></div></div>
+      <details class="rn" style="margin-top:14px"><summary>The DPM checker's Feedback Sheet${r.FeedbackPages ? ` (page ${esc(r.FeedbackPages)})` : ""} - what was actually done</summary>
+        <p class="note" style="white-space:pre-line">${esc([fb.typeOfTransaction && `Type of transaction: ${fb.typeOfTransaction}`, ...(fb.actions || []).map(a => `- ${[a.no, a.name, a.fileOrAgency, a.action].filter(Boolean).join(" | ")}`), (fb.issues || []).length && `Issues: ${fb.issues.join("; ")}`, (fb.notes || []).length && `Notes: ${fb.notes.join("; ")}`, (fb.recommendations || []).length && `Recommendations: ${fb.recommendations.join("; ")}`].filter(Boolean).join("\n"))}</p>
+        ${c.summary ? `<p class="note">Hub's own scoring: ${esc(c.summary)}</p>` : ""}</details>
+      ${(rv.cross || []).length ? `<details class="rn"><summary>The Hub's cross-checks</summary><p class="note" style="white-space:pre-line">${linkPages(rv.cross.join("\n"))}</p></details>` : ""}
+      <details class="rn"><summary>How each page was read</summary><p class="note" style="white-space:pre-line">${linkPages(r.PageTypes || "")}</p></details>
+    </div><div id="tvBox">${trialPaneHtml(r)}</div></div>`;
 }
-async function judge(id, n, v){
-  const r = (TRIAL.runs || []).find(x => String(x.id || x.FileKey) === id); if (!r) return;
-  const c = parse(r.Comparison) || {}; c.judged = c.judged || {};
-  if (c.judged[n] === v) delete c.judged[n]; else c.judged[n] = v;     // a second press clears it
-  r.Comparison = JSON.stringify(c); render();
-  if (!DEMO) try { await saveListItem(L.trials, r.id, { Comparison:r.Comparison }); } catch(e){ showError("Your view couldn't be saved", e, "Try again."); }
-}
+
 function bindTrial(){
-  const pick = e => { TRIAL.files = [...e.target.files].filter(f => /\.pdf$/i.test(f.name)).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name)); render(); };
+  const pick = e => { TRIAL.files = [...e.target.files].filter(f => /\.pdf$/i.test(f.name)).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name)); TRIAL.vw.key = null; render(); };
   $("#trFiles")?.addEventListener("change", pick); $("#trDir")?.addEventListener("change", pick);
   $("#trBlank")?.addEventListener("change", e => TRIAL.skipBlank = e.target.checked);
   $("#trSheet")?.addEventListener("change", e => TRIAL.needSheet = e.target.checked);
@@ -644,10 +756,31 @@ function bindTrial(){
   $("#trLessons")?.addEventListener("click", trialLessons);
   $("#trRescore")?.addEventListener("click", trialRescore);
   $("#trLessonsCopy")?.addEventListener("click", e => copyText(`Trial run lessons (${TRIAL.lessons.packs} packs, ${TRIAL.lessons.at})\n${TRIAL.lessons.summary}\n\n${TRIAL.lessons.lessons.map((l, i) => `${i + 1}. [${l.area}] ${l.lesson}${l.packs ? ` (${l.packs} packs)` : ""}${l.example ? `\n   e.g. ${l.example}` : ""}`).join("\n")}`, e.target));
-  $("#trCsv")?.addEventListener("click", () => csv(`${BRAND.SHORT}-trial-runs-${TODAY}.csv`, TRIAL.runs.map(r => { const c = parse(r.Comparison) || {};
-    return { ...r, Missed_points:(c.checkerPoints || []).filter(x => x.hub !== "Caught").map(x => `${x.hub}: ${x.point}`).join(" | "), Lessons:(c.lessons || []).join(" | ") }; }),
-    [["Title","Pack"],["Agency","Agency"],["PspoRef","PSPO Ref"],["ActionType","Action"],["Pages","Pages"],["BlankPages","Blank pages"],["CheckerPoints","Checker's points"],["Caught","Caught"],["Partly","Partly"],["Missed","Missed"],["ExtraUseful","Extra useful"],["ExtraNoise","Extra noise"],["CostUsd","Cost US$"],["RunStatus","Status"],["RunOn","Run on"],["Missed_points","Not caught"],["Lessons","Lessons"],["ErrorText","Error"]]));
-  const m = $("#main"), prev = m.onclick;   // bindView sets #main's click on every render; add the pack rows to it
-  m.onclick = e => { const jb = e.target.closest("[data-judge]"); if (jb){ const [id, n, v] = jb.dataset.judge.split("|"); return judge(id, n, v); }
-    const tr = e.target.closest("tr[data-trial]"); if (!tr) return prev?.(e); TRIAL.open = TRIAL.open === tr.dataset.trial ? null : tr.dataset.trial; render(); };
+  $("#trCsv")?.addEventListener("click", () => csv(`${BRAND.SHORT}-trial-runs-${TODAY}.csv`, TRIAL.runs.map(r => { const c = parse(r.Comparison) || {}, vs = verdictStats([r]);
+    return { ...r, Missed_points:(c.checkerPoints || []).filter(x => x.hub !== "Caught").map(x => `${x.hub}: ${x.point}`).join(" | "), Lessons:(c.lessons || []).join(" | "), VReal:vs.Real, VMisread:vs.Misread, VNot:vs["Not a problem"], VMissed:vs.missed }; }),
+    [["Title","Pack"],["Agency","Agency"],["PspoRef","PSPO Ref"],["ActionType","Action"],["Pages","Pages"],["BlankPages","Blank pages"],["CheckerPoints","Checker's points"],["Caught","Caught"],["Partly","Partly"],["Missed","Missed"],["ExtraUseful","Extra useful"],["ExtraNoise","Extra noise"],
+     ["VReal","Verdicts: real"],["VMisread","Verdicts: misread"],["VNot","Verdicts: not a problem"],["VMissed","Missed by the Hub (checkers)"],["CostUsd","Cost US$"],["RunStatus","Status"],["RunOn","Run on"],["Missed_points","Not caught"],["Lessons","Lessons"],["ErrorText","Error"]]));
+  $("#trJCsv")?.addEventListener("click", () => csv(`${BRAND.SHORT}-trial-verdicts-${TODAY}.csv`, TRIAL.judg,
+    [["PackTitle","Pack"],["ItemKind","Kind"],["ItemNo","No"],["ItemText","Hub's point (or what it missed)"],["Verdict","Verdict"],["Note","Why"],["JudgedBy","Checker"],["JudgedOn","When"]]));
+  // the "Open this pack's PDF" input is repainted with the page pane, so its change is caught on #main
+  const mc = $("#main"), prevChange = mc.onchange;
+  mc.onchange = e => { if (e.target.id !== "tvFile") return prevChange?.(e);
+    const f = e.target.files[0], r = curPack(); if (!f || !r) return;
+    if (f.name !== r.Title) tell(`That file is "${f.name}" - this pack is "${r.Title}". It's opened anyway; check it's the same pack.`, { title:"The scan" });
+    TRIAL.files = [...TRIAL.files.filter(x => x.name !== r.Title), f.name === r.Title ? f : new File([f], r.Title, { type:f.type })]; TRIAL.vw.key = null; showTrialPage(1); };
+  $$("[data-note]").forEach(inp => inp.onchange = () => { const r = curPack(), [k, n] = inp.dataset.note.split("|"), it = itemsOf(r).find(x => x.kind === k && x.no === +n); if (r && it) setNote(r, it, inp.value.trim()); });
+  const add = () => { const r = curPack(), inp = $("#tjMissed"); if (r && inp) addMissed(r, inp.value); };
+  $("#tjAddMissed")?.addEventListener("click", add); $("#tjMissed")?.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+  const m = $("#main"), prev = m.onclick;   // bindView sets #main's click on every render; add the trial clicks to it
+  m.onclick = async e => {
+    const go = e.target.closest("[data-trgo]"); if (go){ location.hash = "trial/" + encodeURIComponent(go.dataset.trgo); return; }
+    const pr = e.target.closest(".pgref"); if (pr && TRIAL.pack){ e.preventDefault(); showTrialPage(+pr.dataset.pg); return; }
+    const vb = e.target.closest("[data-verdict]"); if (vb){ const [k, n, v] = vb.dataset.verdict.split("|"), r = curPack(), it = itemsOf(r).find(x => x.kind === k && x.no === +n); if (r && it) setVerdict(r, it, v); return; }
+    const um = e.target.closest("[data-unmiss]"); if (um){ const j = TRIAL.judg.find(x => String(x.id) === um.dataset.unmiss); if (j){ try { await dropJudg(j); } catch(err){ showError("It wasn't removed", err, "Try again."); } renderPackKeep(); } return; }
+    if (e.target.closest("[data-tvp]")){ showTrialPage(TRIAL.vw.n + +e.target.closest("[data-tvp]").dataset.tvp); return; }
+    if (e.target.closest("[data-tvrot]")){ TRIAL.vw.rot = (TRIAL.vw.rot + 90) % 360; showTrialPage(TRIAL.vw.n); return; }
+    if (e.target.closest("[data-tvzoom]")){ TRIAL.vw.zoom = !TRIAL.vw.zoom; paintPane(curPack()); return; }
+    const tr = e.target.closest("tr[data-trial]"); if (tr){ location.hash = "trial/" + encodeURIComponent(tr.dataset.trial); return; }
+    return prev?.(e);
+  };
 }

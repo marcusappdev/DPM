@@ -131,6 +131,24 @@ One row per pack goes to `DPM_TrialRuns` (setup kit v1.5). **Summarise the lesso
 
 The page counts the tokens AWS reports and shows an **estimated** cost at list prices. A run stops by itself at the limit you set, and **Stop after this pack** ends it early. Packs already run are skipped unless you tick *Run packs already done again*, so a stopped run can be picked up later. Nothing is added to the batches or the register.
 
+### Checkers judging the trial packs
+
+Trial runs is open to **Checkers** as well as Admins. Only Admins run packs, re-score and summarise the lessons.
+
+**How a checker judges a pack:**
+1. Choose the folder of packs once with **Choose a folder**. Each pack's PDF then opens from the checker's own PC, and nothing is uploaded.
+2. Click a pack, or press **Next pack to review**.
+3. The Hub's review is shown with the scan beside it. Page numbers in each point open that page.
+4. For every Hub point and Confirm item, choose **Agree - real**, **Disagree - misread** or **Disagree - not a problem**, and add a short note on why. The DPM rule is most useful. Pressing the same button again clears it.
+5. Under **What did the Hub miss?**, add anything a checker would have queried.
+
+Several checkers can judge the same pack: each sees the others' verdicts, and the summary shows where they agree. Verdicts are saved in `DPM_TrialJudgements` (setup kit v1.7). The lessons summary weighs them, and the checkers' reasons, above the automatic scoring.
+
+**Giving a DPM checker access as a guest:**
+1. Invite them as a guest user in Microsoft Entra (Users → New user → Invite external user).
+2. Add them to the site's **DPM Officers** group.
+3. Add them to `DPM_Users` with role **Checker**, using the email address they sign in with.
+
 ## Connecting to SharePoint
 
 1. Run the setup kit on the site (see its README).
