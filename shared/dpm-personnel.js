@@ -131,7 +131,9 @@ function applyPaRead(p, f){
   const setB = (k, v) => {
     if (v == null || String(v).trim() === "") return;
     const cur = ed.b[k];
-    if (cur == null || String(cur).trim() === "" || ed.defaults?.has(k)){ ed.defaults?.delete(k); ed.b[k] = v; ed.auto.add(k); return; }
+    const src = ed.src ||= {};
+    if (cur == null || String(cur).trim() === "" || ed.defaults?.has(k)){ ed.defaults?.delete(k); ed.b[k] = v; ed.auto.add(k); src[k] = p.n; return; }
+    if (same(cur, v)) src[k] ??= p.n;
     if (!same(cur, v)) notes.push(`${P}: ${PA_LABEL(k)} on the page is "${v}", the form has "${cur}" - kept the form's value`);
   };
   const ag = cleanAgency(d.agency);
