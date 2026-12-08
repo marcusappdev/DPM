@@ -199,7 +199,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
 <script src="shared/dpm-config.js?v=20261122c"></script>
 <script src="shared/dpm-core.js?v=20261125a"></script>
 <script src="shared/dpm-trial.js?v=20261205c"></script>
-<script src="shared/dpm-personnel.js?v=20261205b"></script>
+<script src="shared/dpm-personnel.js?v=20261208a"></script>
 <script>
 /* =====================================================================
    DPM Document Management Hub  v1.0
@@ -637,13 +637,38 @@ async function openFiledScan(d){
 }
 // one click handler for the editor: page links, dismiss, restore, show the filed scan
 let editorClicksBound = false;
+// With the scan beside the form, clicking into a field shows the page its value was read from; clicking
+// elsewhere in a section shows the first page of the kind that section is entered from.
+function sectionTypes(cls){
+  const pa = isPA(ed.b), pack = ed.b.BatchKind === "Endorsement pack";
+  return ({ "s-ctl": pa ? ["PSPO Assessment Slip","Action Minute","Secretary's Letter"] : pack ? COVER_TYPES : ["Batch Control Form"],
+    "s-sum": pa ? null : ["DPM Validated Summary"], "s-bud": ["PE & Budget Dashboard"],
+    "s-lines": pa ? ["Officer List","Action Minute","Agency Letter"] : ["DPM Validated Summary","Special Offline Payment Form","Agency Schedule"] })[cls] || null;
+}
+function showSourceFor(t){
+  if (!ed || ed.mode !== "scan" || !ed.scan.pages.length) return;
+  const sc = ed.scan, pages = sc.pages; let n = null;
+  const f = t.closest("[data-f]")?.dataset.f; if (f && ed.src?.[f]) n = ed.src[f];
+  const li = t.closest("[data-l]")?.dataset.l ?? t.closest("tr[data-row]")?.dataset.row;
+  if (n == null && li != null){ const l = ed.lines[+li]; n = l?._srcPage || l?._fromPage || +((String(l?.SourcePages || "").match(/\d+/) || [])[0]) || null; }
+  if (n == null){ const sec = t.closest(".sec"), cls = sec && [...sec.classList].find(c => c.startsWith("s-")), types = cls && sectionTypes(cls); if (types){ const rd = readDataOf(ed.b), typeOf = p => p.type && p.type !== "Auto-detect" ? p.type : rd.find(x => x.page === p.n)?.type; n = pages.find(p => types.includes(typeOf(p)))?.n; } }
+  if (n == null) return;
+  const i = pages.findIndex(p => p.n === +n); if (i < 0 || i === sc.view) return;
+  sc.view = i;
+  const vp = $(".viewpane"); if (!vp) return;
+  const tmp = document.createElement("div"); tmp.innerHTML = viewPaneHtml();
+  vp.className = tmp.firstElementChild.className; vp.innerHTML = tmp.firstElementChild.innerHTML;   // keeps the pane's own click handler
+  $$(".strip > .pg").forEach((c, k) => c.classList.toggle("on", k === i));
+}
 function bindEditorClicks(){
   if (editorClicksBound) return; editorClicksBound = true;
+  $("#main").addEventListener("focusin", e => { if (ed && e.target.closest("#edForm, .sec")) showSourceFor(e.target); });
   $("#main").addEventListener("click", e => {
     if (!ed) return;
     const pg = e.target.closest("[data-pg]"); if (pg){ e.preventDefault(); goToPage(pg.dataset.pg); return; }
     const ds = e.target.closest("[data-dismiss]"); if (ds){ e.preventDefault(); dismissDialog(ds.dataset.dismiss, ds.dataset.sev, ds.dataset.label); return; }
     const rs = e.target.closest("[data-restore]"); if (rs){ e.preventDefault(); restoreDismissed(+rs.dataset.restore); return; }
+    if (!e.target.closest("button, a, .viewpane, #scanSec") && e.target.closest(".sec")) showSourceFor(e.target);
     if (e.target.id === "openFiled"){ const d = filedScanDoc(); if (d) openFiledScan(d).then(() => { if (ed?.scan.pages.length){ ed.mode = "scan"; render(); } }); }
   });
 }
@@ -1476,8 +1501,9 @@ function applyRead(pg, f){
   const setB = (k, v) => {
     if (v == null || v === "") return;
     const cur = ed.b[k];
-    if (cur == null || String(cur).trim() === "" || ed.defaults?.has(k)){ ed.defaults?.delete(k); if (!same(cur, v)){ ed.b[k] = v; ed.auto.add(k); } return; }
-    else if (same(cur, v)) return;
+    const src = ed.src ||= {};
+    if (cur == null || String(cur).trim() === "" || ed.defaults?.has(k)){ ed.defaults?.delete(k); if (!same(cur, v)){ ed.b[k] = v; ed.auto.add(k); src[k] = pg.n; } else src[k] ??= pg.n; return; }
+    else if (same(cur, v)){ src[k] ??= pg.n; return; }
     else if (!(typeof v === "number" && Math.abs(num(cur) - v) < 0.005)) notes.push(`${P}: ${FIELD_LABEL(k)} on the page is "${v}", the form has "${cur}" - kept the form's value`);
   };
   const setAgency = v => { if (!v || isDpmItself(v)) return; const a = matchAgency(v);
@@ -1496,6 +1522,7 @@ function applyRead(pg, f){
   };
   const setL = (l, k, v) => {
     if (v == null || v === "") return;
+    l._srcPage ??= pg.n;
     if (l[k] == null || String(l[k]).trim() === "" || (k === "PinkFormMatched" && l[k] === "No")){ l[k] = v; l._auto.add(k); }
     else if (norm(l[k]) !== norm(v) && !(typeof v === "number" && Math.abs(num(l[k]) - v) < 0.005)) notes.push(`${P}: ${l.EmployeeName || l.EmployeeNo} - ${k} on the page is ${typeof v === "number" ? kina(v) : `"${v}"`}, the line has ${typeof v === "number" ? kina(l[k]) : `"${l[k]}"`}`);
   };
