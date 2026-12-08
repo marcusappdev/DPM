@@ -47,9 +47,16 @@ Some packs come from DPM itself: a DPM minute, a Secretary's endorsement letter 
 
 - the Batch Control Form fields and the pink form per line aren't required (missing pink forms are a warning);
 - the cover's own figures must add up (gross − tax = net), and its totals must equal the lines when it covers the same number of claims (a warning when it covers more, e.g. some already paid);
-- any other total the cover states, e.g. in the subject line, is listed as a warning.
+- any other total the cover states, e.g. in the subject line, is listed as a warning;
+- the cover's gross, tax and net all come from one document - the strongest cover in the pack. Another letter's different totals (e.g. an earlier letter to the Board Chairman) are listed as *other amounts*, never mixed in.
+
+**Digits swapped?** When a total differs from the lines only by two neighbouring digits swapped (K401,014.77 against K401,041.77), the error says so and names the page: one figure was almost certainly misread. Correct the form rather than reject the batch.
 
 When the batch includes the Power BI *PE & Budget Monitoring* printout, its budget, spending to date and forecast are kept on the batch. A warning shows when the agency is over budget, and the dashboard shows each agency's latest position.
+
+**Rejecting a batch:** the dialog lists the errors and the review's points to query with tick boxes. Errors are ticked, a likely misreading and the review's points are not; the Checker ticks only what the agency must put right and can type anything else. Only the ticked reasons are kept on the batch, printed on the cover sheet and shown on the batch page.
+
+**Saving:** a spinner shows while the batch saves (and while the complete scan is kept with it). Then the Hub offers the next steps: **Print cover sheet**, then **Next scanned batch**, or stay on the batch. Short confirmations show in a box in the middle of the screen.
 
 A Checker can't accept a batch they entered themselves. Every action (created, submitted, accepted, rejected with reasons, returned, resubmitted, document added) is written to `DPM_BatchEvents`.
 
@@ -57,7 +64,7 @@ A Checker can't accept a batch they entered themselves. Every action (created, s
 
 A web page can't drive a scanner. Scan the whole batch to a PDF with the scanner's own software or the Windows Scan app (phone photos also work), then load it in section **4 · Scanned batch** of the batch page.
 
-- **Viewing:** every page is shown as a thumbnail and opens beside the form (with rotate and zoom).
+- **Viewing:** every page is shown as a card in the *Pages in the scan* strip; click one to show it beside the form (with rotate and zoom). The page on screen is marked **On screen** in the strip, the strip keeps it in view, and the viewer's dark title bar says which page it is showing.
 - **Read automatically** (once the AWS service is set up and the `ReadAutomatically` setting isn't `Off`):
   - Each page is identified and read, and the values fill empty fields. They stay highlighted until a person checks them.
   - Differences between documents are listed. Examples: a pink form that doesn't match its summary line, a handwritten "Paid", unreadable boxes, invalid dates.
