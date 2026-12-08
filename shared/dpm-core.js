@@ -35,6 +35,18 @@ const norm = s => String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
    ask()       -> Promise<boolean>  question with two buttons
    tell()      -> Promise           a notice with OK
    showError() -> Promise           an error with "Copy details", so the exact message can be passed on */
+// choose(message, [[value, label, "primary"?], ...]) -> Promise<value>, or "" when closed with Esc
+function choose(message, buttons, { title = "Done", tick = false } = {}){
+  return new Promise(resolve => {
+    const d = $("#dlgMsg");
+    d.innerHTML = `<div class="dh"><div class="dt"><span class="kind" ${tick ? 'style="background:var(--ok)"' : ""}>${esc(title)}</span></div></div>
+      <div class="db"><p class="msg">${esc(message)}</p></div>
+      <div class="df">${buttons.map(([v, label, cls]) => `<button class="btn ${cls || ""}" data-c="${esc(v)}">${esc(label)}</button>`).join("")}</div>`;
+    d.onclick = e => { const b = e.target.closest("[data-c]"); if (!b) return; d.close(); resolve(b.dataset.c); };
+    d.oncancel = e => { e.preventDefault(); d.close(); resolve(""); };
+    d.showModal(); d.querySelector(".btn.primary")?.focus();
+  });
+}
 function msgDialog(html, focusSel){
   return new Promise(resolve => {
     const d = $("#dlgMsg");
@@ -76,7 +88,21 @@ async function copyText(text, btn){
   catch { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
   if (btn){ const o = btn.textContent; btn.textContent = "Copied ✓"; setTimeout(() => btn.textContent = o, 1500); }
 }
-function toast(msg){ const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2800); }
+// A short "done" message in a box in the middle of the screen - it closes itself, or press OK
+function toast(msg, { title = "Done" } = {}){
+  const t = $("#toast"); if (!t) return;
+  t.innerHTML = `<div class="tbox"><span class="tick">✓</span><div class="tx"><b>${esc(title)}</b><p>${esc(msg)}</p></div><button class="btn primary">OK</button></div>`;
+  const close = () => { t.classList.remove("on"); clearTimeout(t._h); };
+  t.querySelector("button").onclick = close;
+  t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(close, Math.max(4000, String(msg).length * 70));
+}
+// A spinner over the screen while something is being saved; busy("") or unbusy() takes it away
+function busy(msg){
+  $("#toast")?.classList.remove("on");
+  let o = $("#busy"); if (!o){ o = document.createElement("div"); o.id = "busy"; o.setAttribute("role", "status"); document.body.appendChild(o); }
+  o.innerHTML = `<div class="bbox"><span class="spin"></span><b>${esc(msg)}</b></div>`; o.classList.add("on");
+}
+function unbusy(){ $("#busy")?.classList.remove("on"); }
 
 /* ---------------- auth (MSAL, PKCE) ---------------- */
 let msalApp, account;

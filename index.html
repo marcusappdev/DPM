@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="shared/dpm-icon.png">
 <title>DPM Document Management Hub</title>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
-<link rel="stylesheet" href="shared/dpm.css?v=20261204a">
+<link rel="stylesheet" href="shared/dpm.css?v=20261208b">
 <style>
 /* DPM Hub only - shared look is in shared/dpm.css */
 .logo .chip img{height:34px}
@@ -20,7 +20,7 @@ header .rolesel{background:#1d3550;color:#fff;border:1px solid rgba(255,255,255,
   box-shadow:0 1px 2px rgba(16,24,40,.06),0 4px 14px rgba(16,24,40,.07);overflow:hidden}
 .sec > h3{margin:0 -18px 16px;padding:11px 18px;font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--sc,var(--accent));
   background:color-mix(in srgb, var(--sc,var(--accent)) 8%, var(--surface));border-bottom:1px solid color-mix(in srgb, var(--sc,var(--accent)) 18%, var(--line))}
-.sec.scantop{padding-top:14px}
+.sec.scantop{padding-top:0}
 .fasttg{display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 14px;cursor:pointer;box-shadow:var(--shadow)}
 .fasttg input{width:16px;height:16px;accent-color:var(--accent)}
 .lines.fastlines{min-width:900px}
@@ -58,6 +58,15 @@ header .rolesel{background:#1d3550;color:#fff;border:1px solid rgba(255,255,255,
 .revbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
 details.rn{margin-top:14px;font-size:13px}details.rn ul{margin:6px 0 0;padding-left:18px}
 .chk .rule{font-weight:600}
+.rejbox{margin-top:4px}.rejbox .chk{margin:0;padding:0;list-style:none}
+.rjmore summary{cursor:pointer;font-size:13px;color:var(--info);padding:6px 0}
+.rjlist{list-style:none;margin:0 0 12px;padding:0;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.rjlist li{border-bottom:1px solid var(--line)}.rjlist li:last-child{border:0}
+.rjlist label{display:flex;gap:10px;align-items:baseline;padding:8px 10px;font-size:13px;cursor:pointer}
+.rjlist label:hover{background:var(--surface2)}
+.rjlist input{flex:none;width:16px;height:16px;accent-color:var(--crit);align-self:center}
+.rjlist .tag{flex:none;font-size:11px;font-weight:700;border-radius:5px;padding:1px 7px;text-transform:uppercase}
+.rjlist .t-error{background:var(--bad-bg);color:var(--crit)}.rjlist .t-query{background:var(--warn-bg);color:var(--warn)}
 .okline{color:var(--ok);font-weight:600}
 .docs td{vertical-align:middle}
 .upl{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px}
@@ -111,7 +120,7 @@ a.pgref{font-weight:650;text-decoration:underline dotted;cursor:pointer}
 .cv .foot{margin-top:14px;font-size:8pt;color:#444;border-top:1px solid #999;padding-top:4px}
 @media print{
   @page{size:A4 landscape;margin:10mm}
-  header,.banner,.bar,.toast,dialog{display:none!important}
+  header,.banner,.bar,.toast,#busy,dialog{display:none!important}
   body,main{background:#fff!important;color:#000!important}
   body.wide main{padding:0;max-width:none}
   #printHead{display:block;margin-bottom:8px}
@@ -139,13 +148,27 @@ body.scanmode main{max-width:none}
 .drop .big{font-size:18px;font-weight:700}
 .startscan ol.next{margin:6px 0 14px;padding-left:20px;line-height:1.7}
 .scantop{margin-bottom:12px}
-.strip{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px}
-.strip .pg{flex:0 0 158px}
-.strip .pg img{height:120px}
+.strip{position:relative;display:flex;gap:10px;overflow-x:auto;padding:10px;margin:0 -4px;background:var(--grey-bg);border-radius:8px}
+.strip .pg{flex:0 0 158px;padding:0 0 8px;overflow:hidden;gap:6px;border:2px solid transparent;box-shadow:0 1px 3px rgba(16,24,40,.12)}
+.strip .pg > :not(.pgn){margin:0 8px}
+.strip .pg img{height:110px;width:calc(100% - 16px)}
+.strip .pg .pgn{padding:6px 8px;background:var(--surface2);border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
+.strip .pg.on{outline:0;border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 70%, transparent),0 4px 12px rgba(16,24,40,.25)}
+.strip .pg.on .pgn{background:var(--brand);color:#fff;border-bottom-color:var(--brand)}
+.strip .pg .showing{display:none;font-size:11px;font-weight:700;color:var(--accent);letter-spacing:.3px;text-transform:uppercase}
+.strip .pg.on .showing{display:inline}.strip .pg.on .pgn .pill{display:none}
+@media (prefers-color-scheme:dark){.strip .pg.on{border-color:var(--accent)}.strip .pg.on .pgn{background:#1d3550}}
+.sec > h3 .h3note{font-size:12px;text-transform:none;letter-spacing:0;font-weight:400;color:var(--muted);margin-left:6px}
 .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,44%);gap:16px;align-items:stretch}
 .split .left{min-width:0}
 .viewpane{position:sticky;top:84px;height:calc(100vh - 100px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.06),0 4px 14px rgba(16,24,40,.07)}
-.viewpane .vh{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;flex-wrap:wrap;background:var(--surface2)}
+.viewpane{border:2px solid var(--brand)}
+.viewpane .vh{display:flex;gap:8px;align-items:center;padding:9px 12px;font-size:14px;flex-wrap:wrap;background:var(--brand);color:#fff}
+.viewpane .vh .vlabel{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--accent)}
+.viewpane .vh .vtype{color:#c9d1db;font-size:13px}
+.viewpane .vh .btn{background:#fff;color:#0f2a44;border-color:#fff}
+.viewpane .vh .btn:disabled{opacity:.45}
+@media (prefers-color-scheme:dark){.viewpane{border-color:#2a3f57}.viewpane .vh{background:#1d3550}}
 .viewpane .vh .grow{flex:1}
 .viewpane .vb{flex:1;overflow:auto;background:#525659;display:flex;justify-content:center;align-items:flex-start;padding:12px}
 .viewpane img{max-width:100%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.45)}
@@ -197,7 +220,7 @@ input.auto,select.auto,textarea.auto{background:#fffaeb!important;border-color:#
 <div id="toast" class="toast" role="status"></div>
 
 <script src="shared/dpm-config.js?v=20261122c"></script>
-<script src="shared/dpm-core.js?v=20261125a"></script>
+<script src="shared/dpm-core.js?v=20261208b"></script>
 <script src="shared/dpm-trial.js?v=20261205c"></script>
 <script src="shared/dpm-personnel.js?v=20261208a"></script>
 <script>
@@ -283,6 +306,13 @@ function weekEnding(d){
    CHECKS - every rule a batch must pass before it can be accepted.
    One error anywhere = the whole batch is rejected (setting RejectWholeBatch).
    ===================================================================== */
+// Two neighbouring digits swapped (K401,014.77 against K401,041.77): almost always a misreading of one of them
+function digitsSwapped(a, b){
+  const x = String(Math.round(Math.abs(num(a)) * 100)), y = String(Math.round(Math.abs(num(b)) * 100));
+  if (x.length !== y.length || x === y) return false;
+  const d = [...x].map((c, i) => c !== y[i] ? i : -1).filter(i => i >= 0);
+  return d.length === 2 && d[1] === d[0] + 1 && x[d[0]] === y[d[1]] && x[d[1]] === y[d[0]];
+}
 function checkBatch(b, ls, docs){
   if (isPA(b)) return paCheckBatch(b, ls, docs);
   const out = [], E = (rule, msg, line) => out.push({ sev:"e", rule, msg, line }), W = (rule, msg, line) => out.push({ sev:"w", rule, msg, line });
@@ -308,8 +338,12 @@ function checkBatch(b, ls, docs){
   if (!ls.length) E("No payment lines", "Add a line for each employee on the summary");
   // totals written on the summary must equal the lines
   const sum = k => r2(ls.reduce((a, l) => a + num(l[k]), 0));
+  // where a line's figure came from, to say which page to check when two digits look swapped
+  const linePages = () => { const ps = [...new Set(ls.map(l => l._srcPage || l._fromPage || +((String(l.SourcePages || "").match(/\d+/) || [])[0])).filter(Boolean))]; return ps.length ? ` (${ps.length === 1 ? "page" : "pages"} ${ps.join(", ")})` : ""; };
+  const swapped = (where, stated, f) => E("Digits swapped?", `${where} ${f.toLowerCase()} ${kina(stated)}, the lines add up to ${kina(sum(f))} - the same digits with two swapped, so one of them was probably misread. Check both against the paper${linePages()} and correct the form`);
   [["TotalGross","Gross"],["TotalTax","Tax"],["TotalNet","Net"]].forEach(([k, f]) => {
-    if (b[k] !== "" && b[k] != null && Math.abs(num(b[k]) - sum(f)) > tol) E("Totals don't agree", `Summary total ${f.toLowerCase()} ${kina(b[k])} but the lines add up to ${kina(sum(f))}`);
+    if (b[k] !== "" && b[k] != null && Math.abs(num(b[k]) - sum(f)) > tol)
+      digitsSwapped(b[k], sum(f)) ? swapped("The summary total", b[k], f) : E("Totals don't agree", `Summary total ${f.toLowerCase()} ${kina(b[k])} but the lines add up to ${kina(sum(f))}`);
   });
   const pinkReq = setting("RequirePinkFormPerLine", "Yes") === "Yes";
   if (!pack && b.NumberOfForms !== "" && b.NumberOfForms != null && pinkReq && num(b.NumberOfForms) !== ls.length)
@@ -361,7 +395,8 @@ function checkBatch(b, ls, docs){
     E("Cover figures don't add up", `The ${cov} gives gross ${kina(b.CoverGross)} less tax ${kina(b.CoverTax)} = ${kina(num(b.CoverGross) - num(b.CoverTax))}, but states net ${kina(b.CoverNet)}`);
   const allClaims = !has("CoverClaims") || num(b.CoverClaims) === ls.length;
   [["CoverGross","Gross"],["CoverTax","Tax"],["CoverNet","Net"]].forEach(([k, f]) => {
-    if (has(k) && Math.abs(num(b[k]) - sum(f)) > tol) (allClaims ? E : W)("Cover total differs", `The ${cov} states ${f.toLowerCase()} ${kina(b[k])}, the lines add up to ${kina(sum(f))}${allClaims ? "" : ` (it covers ${b.CoverClaims} claim(s), ${ls.length} line(s) are entered)`}`);
+    if (has(k) && Math.abs(num(b[k]) - sum(f)) > tol && allClaims && digitsSwapped(b[k], sum(f))) swapped(`The ${cov} states`, b[k], f);
+    else if (has(k) && Math.abs(num(b[k]) - sum(f)) > tol) (allClaims ? E : W)("Cover total differs", `The ${cov} states ${f.toLowerCase()} ${kina(b[k])}, the lines add up to ${kina(sum(f))}${allClaims ? "" : ` (it covers ${b.CoverClaims} claim(s), ${ls.length} line(s) are entered)`}`);
   });
   if (has("CoverClaims") && num(b.CoverClaims) !== ls.length) W("Number of claims", `The ${cov} covers ${b.CoverClaims} claim(s), ${ls.length} line(s) are entered - check whether the others were paid earlier`);
   lines(b.CoverOtherAmounts).forEach(x => W("Other amount on the cover", `${x} - it matches none of the totals; check which figure is right`));
@@ -600,7 +635,7 @@ async function restoreDismissed(i){
 }
 // saved straight away when the batch is already saved; a new batch keeps it until it's first saved
 async function keepDismissals(event, details){
-  if (ed.b.id && editable()) await saveBatch(null, { event, details });
+  if (ed.b.id && editable()) await saveBatch(null, { event, details, quiet:true });
   else { keepScroll(render); toast("Save the batch to keep it"); }
 }
 
@@ -659,6 +694,14 @@ function showSourceFor(t){
   const tmp = document.createElement("div"); tmp.innerHTML = viewPaneHtml();
   vp.className = tmp.firstElementChild.className; vp.innerHTML = tmp.firstElementChild.innerHTML;   // keeps the pane's own click handler
   $$(".strip > .pg").forEach((c, k) => c.classList.toggle("on", k === i));
+  centreStrip();
+}
+// keep the page on screen in view in the strip (a repaint would otherwise jump the strip back to page 1)
+function centreStrip(){
+  const st = $(".strip"), c = st?.querySelector(".pg.on"); if (!st || !c) return;
+  const x = c.offsetLeft;
+  if (x < st.scrollLeft || x + c.offsetWidth > st.scrollLeft + st.clientWidth) st.scrollLeft = x - (st.clientWidth - c.offsetWidth) / 2;
+  if (ed?.scan) ed.scan.stripX = st.scrollLeft;
 }
 function bindEditorClicks(){
   if (editorClicksBound) return; editorClicksBound = true;
@@ -966,7 +1009,7 @@ function renderEditor(banner){
       <span class="sub">${b.AgencyName ? esc(b.AgencyName) : ""}${b.PayNo ? " · Pay " + esc(b.PayNo) : ""}${b.ResubmissionOf ? " · resubmission of " + esc(b.ResubmissionOf) : ""}</span>
       ${!scanMode && !b.id && !b.ResubmissionOf && !isPA(b) ? `<span class="grow" style="flex:1"></span><label class="fasttg" title="Only the columns of the old register spreadsheet, no checks - saved straight into the register"><input type="checkbox" id="fastTg" ${ed.fast ? "checked" : ""}> <b>Fast entry</b> <span class="note">spreadsheet columns only, no checks</span></label>`
         : isFast(b) ? ` <span class="pill p-info">Fast entry</span>` : ""}</div>
-    ${b.BatchStatus === "Rejected" || b.BatchStatus === "Returned to agency" ? `<div class="banner err"><b>Rejected</b>${b.AcceptedBy ? " by " + esc(b.AcceptedBy) + " on " + fmtDate(b.AcceptedDate) : ""}${b.ReturnedDate ? " · returned to agency " + fmtDate(b.ReturnedDate) : ""}<div style="white-space:pre-wrap;margin-top:6px">${esc(b.RejectionReasons)}</div></div>` : ""}
+    ${b.BatchStatus === "Rejected" || b.BatchStatus === "Returned to agency" ? rejectedHtml(b) : ""}
     ${isMigrated(b) ? `<div class="banner"><b>From the old register</b> (${esc(b.SourceSheet || "")}) - imported as it was typed, not checked against the paper documents.<div style="white-space:pre-wrap;margin-top:6px">${esc(b.BatchNotes || "")}</div></div>` : ""}`;
   const form = `    <div id="edForm" class="${can ? "" : "readonly"}">
     ${isPA(b) ? paSectionsHtml(can, badLines) : `    <div class="sec s-ctl"><h3>1 · ${pack ? "Cover - DPM minute or endorsement letter" : "Batch Control Form"}</h3>
@@ -1130,7 +1173,7 @@ function bindEditor(){
   $("#aSubmit")?.addEventListener("click", () => saveBatch("Submitted for check"));
   $("#aAccept")?.addEventListener("click", () => decide("Accepted"));
   $("#aReject")?.addEventListener("click", rejectDialog);
-  $("#aReturn")?.addEventListener("click", async () => { ed.b.ReturnedDate = TODAY; await saveBatch("Returned to agency", { event:"Returned to agency" }); });
+  $("#aReturn")?.addEventListener("click", async () => { ed.b.ReturnedDate = TODAY; await saveBatch("Returned to agency", { event:"Returned to agency", quiet:true }); });
   $("#aResub")?.addEventListener("click", startResubmission);
   $("#aCover")?.addEventListener("click", printCover);
   bindEditorClicks();
@@ -1173,6 +1216,7 @@ let saving = false;
 async function saveBatch(newStatus, opts = {}){
   if (saving) return; saving = true;
   const btns = $$(".actions button"); btns.forEach(x => x.disabled = true);
+  busy(({ "Rejected":"Rejecting the batch…", "Accepted":"Accepting the batch…", "Submitted for check":"Submitting the batch…" })[newStatus] || "Saving the batch…");
   try {
     const b = ed.b, wasNew = !b.id, prev = b.BatchStatus || "Draft";
     const a = matchAgency(b.AgencyName); if (a) b.AgencyName = a.Title;
@@ -1211,14 +1255,32 @@ async function saveBatch(newStatus, opts = {}){
     else if (newStatus && newStatus !== prev) await logEvent(b.Title, newStatus, newStatus === "Submitted for check" ? `${sizeTextNet()}, no errors` : "");
     else if (!wasNew && prev !== "Draft") await logEvent(b.Title, "Edited", `${errs.length} error(s) after the change`);
     ed.dirty = false; ed.isNew = false;
-    toast(newStatus ? `${b.Title}: ${b.BatchStatus}` : `${b.Title} saved`);
     if (location.hash !== "#batch/" + encodeURIComponent(b.id)) history.replaceState(null, "", "#batch/" + encodeURIComponent(b.id));
-    if (wasNew) loadDocs().then(keepCompleteScan); else { render(); keepCompleteScan(); }
+    if (wasNew) await loadDocs(); else render();
+    const kept = await keepCompleteScan();
+    unbusy(); saving = false;
+    if (opts.quiet) toast(newStatus ? `${b.Title}: ${b.BatchStatus}` : `${b.Title} saved`);
+    else afterSave(b, newStatus, kept).catch(e => showError("The cover sheet didn't print", e));
   } catch(e){
+    unbusy();
     showError("The batch wasn't saved", e, isForbidden(e) ? "You don't have permission to save in SharePoint - ask the site owner to add you to the DPM Officers group." : "Nothing was lost - your entries are still on the screen. Fix the problem and press Save again.");
     $$(".actions button").forEach(x => x.disabled = false);
   } finally { saving = false; }
 }
+// Once saved: print the cover sheet, then on to the next batch - or stay on this one
+async function afterSave(b, newStatus, kept){
+  const scan = ed?.mode === "scan", what = !newStatus ? "saved" : { "Submitted for check":"submitted for check", "Accepted":"accepted", "Rejected":"rejected" }[newStatus] || `saved as ${newStatus}`;
+  const sheet = isPA(b) ? "Feedback Sheet" : "cover sheet";
+  const msg = `${b.Title} is ${what}.${kept ? "\nThe complete scan is kept with the batch." : ""}\n\nNext: print the ${sheet} for the paper batch, then start the next batch.`;
+  const next = [scan ? "scan/new" : "batch/new", scan ? "Next scanned batch ›" : "Next batch ›"];
+  const c = await choose(msg, [["stay", "Stay on this batch"], ["print", `Print ${sheet}`, "primary"], next], { title:"Saved ✓", tick:true });
+  if (c === "print"){
+    await printCover();
+    const c2 = await choose(`The ${sheet} for ${b.Title} has gone to the printer.`, [["stay", "Stay on this batch"], [...next, "primary"]], { title:"Printed", tick:true });
+    if (c2 === next[0]) startNext(next[0]);
+  } else if (c === next[0]) startNext(next[0]);
+}
+function startNext(v){ ed = null; if (location.hash === "#" + v) route(); else go(v); scrollTo(0, 0); }
 async function decide(status){
   const b = ed.b;
   if (norm(b.EnteredBy) === norm(me.name)) return tell("You entered this batch, so another Checker must accept it.", { title:"Accept batch" });
@@ -1226,20 +1288,38 @@ async function decide(status){
   b.AcceptedBy = me.name; b.AcceptedDate = TODAY; b.VerifiedBy = me.name; b.VerifiedDate = TODAY;
   await saveBatch(status, { event:"Accepted", details: isPA(b) ? sizeText() : `${ed.lines.length} line(s), ${kina(sumOf(ed.lines, "Gross"))} gross, ${kina(sumOf(ed.lines, "Net"))} net` });
 }
+// The reasons are what the agency is told. Errors are ticked; a likely misreading and the review's
+// points to query are not - the Checker ticks only what the agency must put right.
+const MISREAD_RULES = new Set(["Digits swapped?"]);
 function rejectDialog(){
   const errs = checkBatch(ed.b, ed.lines, ed.docs).filter(c => c.sev === "e");
+  const items = [...errs.map(c => ({ text:`[${c.rule}] - ${c.msg}`, tag:"Error", on:!MISREAD_RULES.has(c.rule), hint: MISREAD_RULES.has(c.rule) ? "not ticked: fix it on the form rather than send it to the agency" : "" })),
+    ...activeFindings().filter(f => f.severity === "Query").map(f => ({ text:`[Query] - ${f.point}`, tag:"Query", on:false, hint:"from the Hub's review - tick it only if the agency must answer it" }))];
   const d = $("#dlg");
   d.innerHTML = `<div class="dh"><div class="dt"><span class="kind" style="background:var(--crit)">Reject batch</span><h2>${esc(ed.b.Title)}</h2></div></div>
-    <div class="db"><p class="note">${setting("RejectWholeBatch", "Yes") === "Yes" ? "One bad form rejects the whole batch. " : ""}The reasons are kept on the batch, in its history and on the dashboard. Edit them as needed - one per line.</p>
-      <label class="fld"><span class="req">Reasons</span><textarea id="rjR" style="min-height:180px">${esc([...errs.map(c => `[${c.rule}] - ${c.msg}`), ...activeFindings().filter(f => f.severity === "Query").map(f => `[Review] - ${f.point}`)].join("\n"))}</textarea></label></div>
-    <div class="df"><button class="btn" id="rjX">Cancel</button><button class="btn primary" id="rjS" style="background:var(--crit);border-color:var(--crit)">Reject batch</button></div>`;
+    <div class="db"><p class="note">${setting("RejectWholeBatch", "Yes") === "Yes" ? "One bad form rejects the whole batch. " : ""}Tick what the agency must put right - only the ticked reasons are kept on the batch, printed on the cover sheet and shown on the dashboard.</p>
+      ${items.length ? `<ul class="rjlist">${items.map((x, i) => `<li><label><input type="checkbox" data-rj="${i}" ${x.on ? "checked" : ""}><span class="tag t-${x.tag.toLowerCase()}">${x.tag}</span><span>${esc(x.text.replace(/^\[[^\]]*\] - /, ""))}${x.hint ? `<span class="note"> - ${esc(x.hint)}</span>` : ""}</span></label></li>`).join("")}</ul>` : ""}
+      <label class="fld"><span>Anything else to tell the agency <span class="note">(one reason per line)</span></span><textarea id="rjR" style="min-height:80px"></textarea></label></div>
+    <div class="df"><span class="note" id="rjN"></span><span class="grow" style="flex:1"></span><button class="btn" id="rjX">Cancel</button><button class="btn primary" id="rjS" style="background:var(--crit);border-color:var(--crit)">Reject batch</button></div>`;
   d.showModal();
+  const picked = () => [...items.filter((x, i) => d.querySelector(`[data-rj="${i}"]`).checked).map(x => x.text), ...lines($("#rjR").value)];
+  const count = () => { const n = picked().length; $("#rjN").textContent = `${n} reason${n === 1 ? "" : "s"} for the agency`; };
+  d.onchange = count; d.oninput = count; count();
   $("#rjX").onclick = () => d.close();
   $("#rjS").onclick = async () => {
-    const r = $("#rjR").value.trim(); if (!r){ $("#rjR").focus(); return; }
+    const r = picked().join("\n"); if (!r){ $("#rjN").textContent = "Tick a reason, or type one"; $("#rjR").focus(); return; }
     d.close(); ed.b.RejectionReasons = r; ed.b.AcceptedBy = me.name; ed.b.AcceptedDate = TODAY;
     await saveBatch("Rejected", { event:"Rejected", details:r });
   };
+}
+// The rejection on the batch: who and when, then each reason on its own row
+function rejectedHtml(b){
+  const rs = lines(b.RejectionReasons).map(t => { const m = t.match(/^\[([^\]]+)\]\s*-\s*(.*)$/); return m ? { rule:m[1], msg:m[2] } : { rule:"", msg:t }; });
+  const tagOf = r => /^(review|query)$/i.test(r.rule) ? ["Query", "w"] : r.rule ? ["Reason", "e"] : ["Reason", "e"];
+  const li = r => { const [tag, cls] = tagOf(r); return `<li class="${cls}"><span class="tag">${tag}</span><span>${r.rule && !/^(review|query)$/i.test(r.rule) ? `<span class="rule">${esc(r.rule)}</span> - ` : ""}${linkPages(r.msg)}</span></li>`; };
+  const first = rs.slice(0, 4), more = rs.slice(4);
+  return `<div class="sec s-chk rejbox"><h3>${b.BatchStatus === "Returned to agency" ? "Rejected and returned to the agency" : "Rejected"} <span class="h3note">${b.AcceptedBy ? "by " + esc(b.AcceptedBy) + " on " + fmtDate(b.AcceptedDate) : ""}${b.ReturnedDate ? " · returned to the agency " + fmtDate(b.ReturnedDate) : ""} · ${rs.length} reason${rs.length === 1 ? "" : "s"}</span></h3>
+    <ul class="chk">${first.map(li).join("")}</ul>${more.length ? `<details class="rjmore"><summary>Show the other ${more.length} reason${more.length === 1 ? "" : "s"}</summary><ul class="chk">${more.map(li).join("")}</ul></details>` : ""}</div>`;
 }
 async function startResubmission(){
   const old = ed.b;
@@ -1629,13 +1709,26 @@ function applyRead(pg, f){
     } else if (pg.type === ed.b.CoverType){ setB("CoverDate", toDate(co.date, notes, `${P} date`)); setB("CoverRef", co.reference); setB("CoverFrom", co.signedBy); }
     // the claims count and totals come from the strongest document that states them (a letter's 31 claims over a minute's "8/31")
     const hasTotals = [co.claimsCount, co.totalGross, co.totalTax, co.totalNet].some(v => v != null);
+    // ... and all of them from that one document: another letter's figures are never mixed in (a gross from one, a net from another)
+    const TOT = [["CoverClaims", co.claimsCount, "claims"], ["CoverGross", co.totalGross, "gross"], ["CoverTax", co.totalTax, "tax"], ["CoverNet", co.totalNet, "net"]];
+    const otherAmount = (v, w, from) => { const line = `${kina(v)} ${w} in the ${from}`; if (!lines(ed.b.CoverOtherAmounts).includes(line)){ ed.b.CoverOtherAmounts = [...lines(ed.b.CoverOtherAmounts), line].join("\n"); ed.auto.add("CoverOtherAmounts"); } };
     if (hasTotals && rank(pg.type) > (ed.coverTotalsRank || 0)){
-      [["CoverClaims", co.claimsCount], ["CoverGross", co.totalGross], ["CoverTax", co.totalTax], ["CoverNet", co.totalNet]].forEach(([k, v]) => {
-        if (v == null) return;
+      const prevFrom = ed.coverTotalsFrom;
+      TOT.forEach(([k, v, w]) => {
+        if (v == null){   // this document doesn't state it: drop what a weaker document filled in
+          if (prevFrom && ed.auto.has(k) && ed.b[k] !== "" && ed.b[k] != null){ if (k !== "CoverClaims") otherAmount(ed.b[k], w, prevFrom); ed.b[k] = ""; ed.auto.delete(k); }
+          return;
+        }
         if (ed.b[k] !== "" && ed.b[k] != null && !ed.auto.has(k) && Math.abs(num(ed.b[k]) - num(v)) > 0.005) notes.push(`${P}: ${FIELD_LABEL(k)} on the page is ${v}, the form has ${ed.b[k]} - kept the form's value`);
-        else { ed.b[k] = v; ed.auto.add(k); } });
-      ed.coverTotalsRank = rank(pg.type);
-    } else if (hasTotals){ setB("CoverClaims", co.claimsCount); setB("CoverGross", co.totalGross); setB("CoverTax", co.totalTax); setB("CoverNet", co.totalNet); }
+        else { if (prevFrom && k !== "CoverClaims" && ed.b[k] !== "" && ed.b[k] != null && Math.abs(num(ed.b[k]) - num(v)) > 0.005) otherAmount(ed.b[k], w, prevFrom);
+          ed.b[k] = v; ed.auto.add(k); (ed.src ||= {})[k] = pg.n; } });
+      ed.coverTotalsRank = rank(pg.type); ed.coverTotalsFrom = `${pg.type} (page ${pg.n})`;
+    } else if (hasTotals){
+      TOT.forEach(([k, v, w]) => {
+        if (v == null || k === "CoverClaims") return;
+        if (ed.b[k] === "" || ed.b[k] == null || Math.abs(num(ed.b[k]) - num(v)) > 0.005) otherAmount(v, w, `${pg.type} (page ${pg.n})`);
+      });
+    }
     const tots = [co.totalGross, co.totalTax, co.totalNet, ed.b.CoverGross, ed.b.CoverTax, ed.b.CoverNet].filter(v => v != null && v !== "").map(num);
     (co.otherAmounts || []).forEach(x => {
       if (x?.amount == null || tots.some(t => Math.abs(t - num(x.amount)) < 0.005)) return;
@@ -1697,7 +1790,8 @@ function scanTopHtml(){
   const empOpts = cur => `<option value="">Employee…</option>${ed.lines.filter(l => l.EmployeeNo).map(l => opt(l.EmployeeNo, cur, `${l.EmployeeNo} ${l.EmployeeName || ""}`)).join("")}`;
   const st = p => p.status === "reading" ? `<span class="pill p-info">Reading…</span>` : p.status === "read" ? `<span class="pill p-ok">Read ✓</span>` : p.status === "error" ? `<span class="pill p-crit" title="${esc(p.note)}">Error</span>` : "";
   return `<div class="sec s-scan scantop" id="scanSec">
-    <div class="scanbar"><b>Scanned batch · ${pages.length} page${pages.length === 1 ? "" : "s"}</b>
+    <h3>Pages in the scan · ${pages.length} <span class="h3note">click a page to show it on the right</span></h3>
+    <div class="scanbar">
       ${can ? `<button class="btn primary" id="scAll" ${on && !sc.busy && read < pages.length ? "" : "disabled"} title="${on ? "" : "Read automatically is off - Settings: AwsApiUrl, ReadAutomatically"}">${read ? (read < pages.length ? `Read the other ${pages.length - read} page(s)` : "All pages read ✓") : "Read all pages"}</button>
         <label class="btn"><input type="file" id="scF" multiple accept=".pdf,application/pdf,image/*" hidden>+ Add pages</label>
         <button class="btn" id="scFile" ${sc.busy ? "disabled" : ""} title="Save the batch first">File documents</button>
@@ -1707,8 +1801,8 @@ function scanTopHtml(){
     ${sc.busyText ? `<p class="note"><b>${esc(sc.busyText)}</b></p>` : ""}
     ${sc.notes.length ? `<p class="note" style="margin:0 0 10px">${sc.notes.length} note(s) from reading the scan - <a href="#" id="toNotes">check them against the pages</a> (under Points to query).</p>` : ""}
     <div class="strip">${pages.map((p, i) => `<div class="pg ${sc.view === i ? "on" : ""}">
+        <div class="pgn" data-view="${i}"><span>Page ${p.n}</span><span class="showing">On screen ▸</span>${st(p)}</div>
         <img src="${p.thumb}" data-view="${i}" alt="Page ${p.n}" style="transform:rotate(${p.rot}deg)" title="Show this page">
-        <div class="pgn"><span>Page ${p.n}</span>${st(p)}</div>
         <select data-pgt="${i}" ${can ? "" : "disabled"} title="Document type">${(isPA(ed.b) ? ["Auto-detect", ...PA_TYPES] : READ_TYPES).map(t => opt(t, p.type)).join("")}</select>
         ${isPA(ed.b) ? "" : `<select data-pge="${i}" ${can ? "" : "disabled"} title="Employee this page belongs to">${empOpts(p.emp)}</select>`}
         ${can ? `<button class="btn sm" data-read="${i}" ${on && !sc.busy ? "" : "disabled"}>${p.status === "read" ? "Read again" : "Read this page"}</button>` : ""}
@@ -1720,7 +1814,7 @@ function viewPaneHtml(){
   const sc = ed.scan; if (sc.view == null || sc.view >= sc.pages.length) sc.view = 0;
   const p = sc.pages[sc.view];
   return `<div class="viewpane ${sc.zoom ? "zoom" : ""}">
-    <div class="vh"><b>Page ${p.n} of ${sc.pages.length}</b><span class="note">${esc(p.type)}${p.emp ? " · " + esc(p.emp) : ""}</span><span class="grow"></span>
+    <div class="vh"><span class="vlabel">Showing</span><b>Page ${p.n} of ${sc.pages.length}</b><span class="vtype">${esc(p.type === "Auto-detect" ? "type not set yet" : p.type)}${p.emp ? " · " + esc(p.emp) : ""}</span><span class="grow"></span>
       <button class="btn sm" data-vp="-1" ${sc.view === 0 ? "disabled" : ""}>‹ Prev</button><button class="btn sm" data-vp="1" ${sc.view === sc.pages.length - 1 ? "disabled" : ""}>Next ›</button>
       <button class="btn sm" data-vrot="1" title="Rotate">⟳</button><button class="btn sm" data-vzoom="1">${sc.zoom ? "Fit" : "Zoom"}</button></div>
     <div class="vb"><img src="${p.jpg}" alt="Page ${p.n}" style="transform:rotate(${p.rot}deg)${p.rot % 180 ? ";margin:15% 0" : ""}"></div></div>`;
@@ -1739,6 +1833,8 @@ async function loadScanFiles(files){
 }
 function bindScan(){
   const sec = $("#scanSec"), sc = ed.scan;
+  const strip = $(".strip");
+  if (strip){ strip.scrollLeft = sc.stripX || 0; centreStrip(); strip.addEventListener("scroll", () => { sc.stripX = strip.scrollLeft; }); }
   $(".viewpane")?.addEventListener("click", e => {
     const t = e.target.closest("button"); if (!t) return;
     if (t.dataset.vp) sc.view = Math.max(0, Math.min(sc.pages.length - 1, sc.view + +t.dataset.vp));
@@ -1956,7 +2052,7 @@ async function reviewBatch(){
     ed.b.ReviewFindings = JSON.stringify(res); ed.b.ReviewedOn = res.at; ed.b.ReviewedBy = me.name; ed.dirty = true;
     ed.revBusy = false;
     if (ed.b.Title) await logEvent(ed.b.Title, "Reviewed", `${res.findings.length} point(s) to query${res.findings.length ? ":\n" + res.findings.map(f => `[${f.severity}] ${f.point}`).join("\n") : ""}`);
-    if (ed.b.id && wasClean) await saveBatch();
+    if (ed.b.id && wasClean) await saveBatch(null, { quiet:true });
     else { keepScroll(render); toast(`${res.findings.length} point(s) to query - Save draft to keep the review`); }
   } catch(e){ ed.revBusy = false; keepScroll(render); showError("The review didn't run", e, "Nothing was changed. Press Review the batch to try again."); }
 }
@@ -1976,10 +2072,10 @@ function autoKind(){
 // The first save of a batch loaded from a scan keeps the complete PDF with it, so the page links work on any PC, any time
 async function keepCompleteScan(){
   const sc = ed?.scan, b = ed?.b;
-  if (!sc || !sc.pages.length || sc.kept || !b?.Title || filedScanDoc()) return;
+  if (!sc || !sc.pages.length || sc.kept || !b?.Title || filedScanDoc()) return false;
   const files = [...new Set(sc.pages.map(p => p.file).filter(Boolean))];
-  if (!files.length) return;
-  sc.kept = true;
+  if (!files.length) return false;
+  sc.kept = true; busy("Keeping the complete scan with the batch…");
   try {
     if (!DEMO && !docDrive) docDrive = await libraryDrive(L.docs);
     if (!DEMO && !docDrive) throw new Error(`the ${L.docs} library isn't set up yet`);
@@ -1992,9 +2088,10 @@ async function keepCompleteScan(){
       else { const item = await uploadToDrive(docDrive, folder, name, f); await tagDriveItem(docDrive, item.id, meta); }
     }
     await logEvent(b.Title, "Document added", `The complete scan kept with the batch automatically (${files.length} file(s))`);
-    toast("The complete scan is kept with the batch - the page links work on any PC");
     await loadDocs();
-  } catch(e){ sc.kept = false; showError("The complete scan wasn't kept with the batch", e, "The batch itself is saved. Press Save draft again to retry, or use File documents."); }
+    return true;
+  } catch(e){ sc.kept = false; unbusy(); await showError("The complete scan wasn't kept with the batch", e, "The batch itself is saved. Press Save draft again to retry, or use File documents."); }
+  return false;
 }
 
 async function fileScan(){
