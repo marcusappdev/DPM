@@ -7,7 +7,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="shared/dpm-icon.png">
 <link rel="apple-touch-icon" href="shared/dpm-icon.png">
 <title>DPM Document Management Hub</title>
-<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
+<script src="shared/lib/msal-browser-3.28.1/msal-browser.min.js"></script>
 <link rel="stylesheet" href="shared/dpm.css?v=20261208b">
 <style>
 /* DPM Hub only - shared look is in shared/dpm.css */
@@ -1388,13 +1388,13 @@ const readOn = () => setting("ReadAutomatically", "Off") !== "Off" && /^https:\/
 let pdfjsLib = null;
 async function loadPdfJs(){
   if (!pdfjsLib){
-    pdfjsLib = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs");
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+    pdfjsLib = await import(new URL("shared/lib/pdfjs-4.10.38/pdf.min.mjs", document.baseURI).href);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("shared/lib/pdfjs-4.10.38/pdf.worker.min.mjs", document.baseURI).href;
   }
   return pdfjsLib;
 }
 const loadScript = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("couldn't load " + src)); document.head.appendChild(s); });
-async function loadPdfLib(){ if (!window.PDFLib) await loadScript("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"); return window.PDFLib; }
+async function loadPdfLib(){ if (!window.PDFLib) await loadScript("shared/lib/pdf-lib-1.17.1/pdf-lib.min.js"); return window.PDFLib; }
 
 // Each page -> a JPEG about 1800 px on its long side (sharp enough for handwriting) + a thumbnail
 function pageImages(c){
